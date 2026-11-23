@@ -3,6 +3,7 @@
 # Static checks (AC3, AC4) need only the docker CLI. Runtime checks (AC1, AC2, AC5, AC6) need a
 # running Docker daemon, network and python3, and run when RUNTIME=1 (default). RUNTIME=0 skips them.
 # Knobs: COMPOSE_PROJECT_NAME (default fa-compose-check), COMPOSE_WAIT_TIMEOUT_S (default 300),
+# CHECK_DB_USER (throwaway database role, default fa_check; the database name comes from .env.example),
 # COMPOSE_FILE (docker compose's own variable; CI sets docker-compose.yml so the dev override is
 # not merged and api and migrate run the same runtime image, ADR-019).
 # Usage: tests/compose/check_compose.sh   (from any directory)
@@ -13,6 +14,7 @@ cd "$ROOT"
 RUNTIME="${RUNTIME:-1}"
 PROJECT="${COMPOSE_PROJECT_NAME:-fa-compose-check}"
 WAIT_TIMEOUT_S="${COMPOSE_WAIT_TIMEOUT_S:-300}"
+CHECK_DB_USER="${CHECK_DB_USER:-fa_check}"
 WORK="$(mktemp -d)"
 ENV_FILE="$WORK/check.env"
 STRAY_PIDS=()
@@ -33,7 +35,7 @@ trap cleanup EXIT
 compose() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
 
 # Throwaway, non-secret values built from the committed example.
-sed -e 's/^DB_USER=.*/DB_USER=fa_check/' \
+sed -e "s/^DB_USER=.*/DB_USER=${CHECK_DB_USER}/" \
     -e 's/^DB_PASSWORD=.*/DB_PASSWORD=check-unused-db-pass/' \
     -e 's/^JWT_SECRET=.*/JWT_SECRET=check-unused-jwt-secret-0123456789-abcdefghij/' \
     -e 's/=REPLACE_ME/=check-unused-value/' \
@@ -109,7 +111,8 @@ echo "ok: postgres, kafka, api, frontend healthy; migrate exited 0 (stack up bes
 for pid in "${STRAY_PIDS[@]}"; do kill -0 "$pid" 2>/dev/null || fail "stray listener $pid died"; done
 echo "ok: stray listeners untouched"
 
-version="$(compose exec -T postgres psql -U fa_check -d finadvisor -tAc "select version_num from alembic_version")"
+check_db_name="$(sed -n -e 's/^DB_NAME=//p' "$ENV_FILE" | tail -n 1)"
+version="$(compose exec -T postgres psql -U "$CHECK_DB_USER" -d "$check_db_name" -tAc "select version_num from alembic_version")"
 [ "$version" = "0001" ] || fail "alembic_version is '$version'"
 curl -fsS "http://127.0.0.1:38000/healthz" >/dev/null || fail "/healthz"
 curl -fsS "http://127.0.0.1:38000/readyz" >/dev/null || fail "/readyz"
