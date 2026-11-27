@@ -7,7 +7,7 @@ import anthropic
 import structlog
 
 from src.auth.models import UserClaims
-from src.observability.tracing import TracingContext, get_prompt_from_langfuse
+from src.observability.tracing import Span, Tracer, get_prompt_from_langfuse, open_span
 
 from .system_prompt import SYSTEM_PROMPT_VERSION, get_system_prompt
 from .tools import ToolRegistry
@@ -24,13 +24,12 @@ class FinAdvisorAgent:
         client: anthropic.AsyncAnthropic,
         tool_registry: ToolRegistry,
         model: str,
-        langfuse: Any | None = None,
+        tracer: Tracer | None = None,
     ) -> None:
         self._client = client
         self._tools = tool_registry
-        self._langfuse = langfuse
+        self._tracer = tracer
         self._model = model
-        self._tracing = TracingContext(langfuse)
 
     async def run(
         self,
@@ -39,16 +38,28 @@ class FinAdvisorAgent:
         *,
         max_iterations: int = 5,
     ) -> AsyncGenerator[StreamEvent, None]:
-        self._tracing.start_trace(
-            name="finadvisor_query",
+        # One trace per turn. Message and tool content is sensitive (never sent to Langfuse); the
+        # `with` closes the trace on every exit path, including an early close of this generator.
+        with open_span(
+            self._tracer,
+            "finadvisor_query",
             user_id=user.sub,
             metadata={
                 "tier": user.tier,
                 "jurisdictions": user.jurisdictions,
                 "prompt_version": SYSTEM_PROMPT_VERSION,
             },
-        )
+        ) as turn:
+            async for event in self._run_turn(query, user, turn, max_iterations):
+                yield event
 
+    async def _run_turn(
+        self,
+        query: str,
+        user: UserClaims,
+        turn: Span,
+        max_iterations: int,
+    ) -> AsyncGenerator[StreamEvent, None]:
         log.info(
             "agent_run_start",
             user=user.sub,
@@ -58,25 +69,27 @@ class FinAdvisorAgent:
 
         messages: list[dict[str, Any]] = [{"role": "user", "content": query}]
 
-        versioned_prompt = get_prompt_from_langfuse(self._langfuse, name="finadvisor-system")
+        versioned_prompt = get_prompt_from_langfuse(self._tracer, name="finadvisor-system")
         system = versioned_prompt if versioned_prompt else get_system_prompt()
 
         for iteration in range(max_iterations):
-            generation = self._tracing.start_generation(
-                name=f"iteration_{iteration}",
-                model=self._model,
-                input_data=messages,
-            )
-
-            response = await self._client.messages.create(
-                model=self._model,
-                max_tokens=MAX_TOKENS,
-                system=system,
-                messages=cast(Any, messages),
-                tools=cast(Any, self._tools.to_anthropic_schema()),
-            )
-
-            self._tracing.end_generation(generation, response.model_dump())
+            with turn.child(
+                f"iteration_{iteration}", as_type="generation", model=self._model
+            ) as generation:
+                response = await self._client.messages.create(
+                    model=self._model,
+                    max_tokens=MAX_TOKENS,
+                    system=system,
+                    messages=cast(Any, messages),
+                    tools=cast(Any, self._tools.to_anthropic_schema()),
+                )
+                generation.update(
+                    usage_details={
+                        "input": response.usage.input_tokens,
+                        "output": response.usage.output_tokens,
+                    },
+                    metadata={"stop_reason": response.stop_reason},
+                )
 
             log.info(
                 "agent_iteration",
@@ -102,26 +115,20 @@ class FinAdvisorAgent:
                             ),
                         )
 
-                        span = self._tracing.start_span(
-                            name=f"tool_{block.name}",
-                            input_data=block.input,
-                        )
-
-                        try:
-                            result = await self._tools.execute(
-                                name=block.name,
-                                input_data=block.input,
-                                user=user,
-                            )
-                        except Exception as exc:
-                            log.error(
-                                "tool_execution_error",
-                                tool=block.name,
-                                error=str(exc),
-                            )
-                            result = f'{{"error": "{exc!s}"}}'
-
-                        self._tracing.end_span(span, result)
+                        with turn.child(f"tool_{block.name}"):
+                            try:
+                                result = await self._tools.execute(
+                                    name=block.name,
+                                    input_data=block.input,
+                                    user=user,
+                                )
+                            except Exception as exc:
+                                log.error(
+                                    "tool_execution_error",
+                                    tool=block.name,
+                                    error=str(exc),
+                                )
+                                result = f'{{"error": "{exc!s}"}}'
 
                         yield StreamEvent(type="tool_result", content=result)
 
@@ -138,7 +145,7 @@ class FinAdvisorAgent:
             else:
                 final_text = "".join(b.text for b in response.content if hasattr(b, "text"))
 
-                self._tracing.update_trace(output=final_text)
+                turn.update(metadata={"iterations": iteration + 1})
 
                 log.info(
                     "agent_run_complete",

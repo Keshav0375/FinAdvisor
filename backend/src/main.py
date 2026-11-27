@@ -14,6 +14,7 @@ from src.config import Settings
 from src.db.session import build_engine
 from src.errors import AuthorizationError, FinAdvisorError, RetrievalError, ToolExecutionError
 from src.observability.logging import RequestContextMiddleware, configure_logging
+from src.observability.tracing import init_tracing
 from src.pii import create_redactor
 from src.retrieval.embeddings import VoyageEmbeddings
 
@@ -54,33 +55,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     log.info("llm_client_initialized", base_url=settings.anthropic_base_url)
 
-    if (
-        settings.langfuse_enabled
-        and settings.langfuse_host
-        and settings.langfuse_public_key
-        and settings.langfuse_secret_key
-    ):
-        try:
-            from langfuse import Langfuse
-
-            app.state.langfuse = Langfuse(
-                public_key=settings.langfuse_public_key,
-                secret_key=settings.langfuse_secret_key.get_secret_value(),
-                host=settings.langfuse_host,
-            )
-            log.info("langfuse_initialized", host=settings.langfuse_host)
-        except ImportError:
-            log.warning("langfuse_not_installed")
-            app.state.langfuse = None
-    else:
-        app.state.langfuse = None
-        log.info("langfuse_skipped", reason="LANGFUSE_ENABLED is false")
+    app.state.tracer = init_tracing(settings)
 
     log.info("app_startup_complete")
     yield
 
-    if hasattr(app.state, "langfuse") and app.state.langfuse is not None:
-        app.state.langfuse.shutdown()
+    if app.state.tracer is not None:
+        app.state.tracer.shutdown()
     log.info("app_shutdown")
 
 

@@ -160,39 +160,6 @@ async def test_tool_execution_error_handled() -> None:
 
 
 @pytest.mark.asyncio
-async def test_langfuse_trace_integration() -> None:
-    client = AsyncMock()
-    client.messages.create = AsyncMock(
-        return_value=_mock_response("end_turn", [_mock_text_block("Answer.")])
-    )
-
-    mock_langfuse = MagicMock()
-    mock_trace = MagicMock()
-    mock_langfuse.trace.return_value = mock_trace
-    mock_generation = MagicMock()
-    mock_trace.generation.return_value = mock_generation
-
-    registry = MagicMock()
-    registry.to_anthropic_schema.return_value = []
-
-    agent = FinAdvisorAgent(
-        client=client,
-        tool_registry=registry,
-        langfuse=mock_langfuse,
-        model=TEST_MODEL,
-    )
-
-    events: list[StreamEvent] = []
-    async for event in agent.run("test query", SARAH_CHEN):
-        events.append(event)
-
-    mock_langfuse.trace.assert_called_once()
-    mock_trace.generation.assert_called_once()
-    mock_generation.end.assert_called_once()
-    mock_trace.update.assert_called_once()
-
-
-@pytest.mark.asyncio
 async def test_multiple_tool_calls_in_one_response() -> None:
     client = AsyncMock()
 
@@ -259,7 +226,7 @@ async def test_agent_sends_configured_answer_model(monkeypatch: pytest.MonkeyPat
         session=MagicMock(),
         embeddings=MagicMock(),
         client=client,
-        langfuse=None,
+        tracer=None,
         settings=settings,
     )
 
