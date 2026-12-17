@@ -45,8 +45,8 @@ def load():
 
 
 ISSUE_REF = re.compile(r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s+#(\d+)", re.I)
-# Ticket key as in the issue titles: "[E16-T3] ...". PR titles must start with it (pr-ticket.yml).
-TICKET_KEY = re.compile(r"\bE\d+-T\d+\b")
+# Ticket key as in the issue titles: "[Fin-E16T03] ...". PR titles must start with it (pr-ticket.yml).
+TICKET_KEY = re.compile(r"\bFin-E\d+T\d{2}\b")
 
 
 def pr_targets(key_to_num):
@@ -91,7 +91,7 @@ def main():
 
     keys = {}
     for num, item in by_num.items():
-        m = re.match(r"\[(E\d+-T\d+)\]", item["content"]["title"])
+        m = re.match(r"\[(Fin-E\d+T\d{2})\]", item["content"]["title"])
         if m:
             keys[m.group(1)] = num
     for num, want in pr_targets(keys).items():
