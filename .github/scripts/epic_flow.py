@@ -7,6 +7,8 @@ Items with no Status get Ready (closed issues get Closed). Safe to run again at 
 Needs GH_TOKEN with the project and repo scopes.
 """
 import json
+import os
+import re
 import subprocess
 import sys
 
@@ -42,6 +44,29 @@ def load():
     return meta, items
 
 
+ISSUE_REF = re.compile(r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s+#(\d+)", re.I)
+
+
+def pr_targets():
+    """Ticket status a pull_request event asks for, as {issue number: status}.
+
+    PRs into a non-default branch (master) neither link nor close issues, so the
+    script moves them: PR opened -> In progress, PR merged -> Dev complete.
+    """
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or not path:
+        return {}
+    pr = json.load(open(path))["pull_request"]
+    if pr["state"] == "closed" and not pr.get("merged"):
+        return {}
+    want = "Dev complete" if pr.get("merged") else "In progress"
+    nums = ISSUE_REF.findall(f'{pr["title"]}\n{pr.get("body") or ""}')
+    return {int(n): want for n in nums}
+
+
+RANK = ["Ready", "In progress", "Dev complete", "In review", "Closed"]
+
+
 def main():
     meta, items = load()
     field = meta["field"]["id"]
@@ -60,6 +85,11 @@ def main():
     for num, item in by_num.items():
         if status[num] is None:
             set_status(num, "Closed" if item["content"]["state"] == "CLOSED" else "Ready")
+
+    for num, want in pr_targets().items():
+        # never move a ticket backwards (a late "opened" event must not undo Dev complete)
+        if num in by_num and RANK.index(want) > RANK.index(status[num] or "Ready"):
+            set_status(num, want)
 
     def epic_done(epic):
         kids = [i for i in items if (i["content"]["parent"] or {}).get("number") == epic]

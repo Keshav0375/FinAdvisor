@@ -4,6 +4,10 @@ name: epic-flow
 on:
   issues:
     types: [closed, reopened]
+  pull_request:
+    # master is the v3 build branch; its PRs do not link or close issues on their own
+    branches: [master]
+    types: [opened, reopened, edited, closed]
   workflow_dispatch:
 
 concurrency:
