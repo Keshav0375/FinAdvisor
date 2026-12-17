@@ -35,7 +35,7 @@ def load():
     items, cursor = [], None
     while True:
         page = gql('query($p:ID!,$c:String){node(id:$p){... on ProjectV2{items(first:100,after:$c){pageInfo{hasNextPage endCursor}'
-                   ' nodes{id content{... on Issue{number state parent{number}}} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}',
+                   ' nodes{id content{... on Issue{number title state parent{number}}} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}',
                    p=PROJECT, **({"c": cursor} if cursor else {}))["node"]["items"]
         items += [i for i in page["nodes"] if i["content"]]
         if not page["pageInfo"]["hasNextPage"]:
@@ -45,9 +45,11 @@ def load():
 
 
 ISSUE_REF = re.compile(r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s+#(\d+)", re.I)
+# Ticket key as in the issue titles: "[E16-T3] ...". PR titles must start with it (pr-ticket.yml).
+TICKET_KEY = re.compile(r"\bE\d+-T\d+\b")
 
 
-def pr_targets():
+def pr_targets(key_to_num):
     """Ticket status a pull_request event asks for, as {issue number: status}.
 
     PRs into a non-default branch (master) neither link nor close issues, so the
@@ -60,8 +62,9 @@ def pr_targets():
     if pr["state"] == "closed" and not pr.get("merged"):
         return {}
     want = "Dev complete" if pr.get("merged") else "In progress"
-    nums = ISSUE_REF.findall(f'{pr["title"]}\n{pr.get("body") or ""}')
-    return {int(n): want for n in nums}
+    nums = {int(n) for n in ISSUE_REF.findall(f'{pr["title"]}\n{pr.get("body") or ""}')}
+    nums |= {key_to_num[k] for k in TICKET_KEY.findall(pr["title"]) if k in key_to_num}
+    return {n: want for n in nums}
 
 
 RANK = ["Ready", "In progress", "Dev complete", "In review", "Closed"]
@@ -86,7 +89,12 @@ def main():
         if status[num] is None:
             set_status(num, "Closed" if item["content"]["state"] == "CLOSED" else "Ready")
 
-    for num, want in pr_targets().items():
+    keys = {}
+    for num, item in by_num.items():
+        m = re.match(r"\[(E\d+-T\d+)\]", item["content"]["title"])
+        if m:
+            keys[m.group(1)] = num
+    for num, want in pr_targets(keys).items():
         # never move a ticket backwards (a late "opened" event must not undo Dev complete)
         if num in by_num and RANK.index(want) > RANK.index(status[num] or "Ready"):
             set_status(num, want)

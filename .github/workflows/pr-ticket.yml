@@ -1,0 +1,34 @@
+name: pr-ticket
+
+# PRs into master: the title must start with the ticket key, e.g. "[E16-T3] Add RLS policies".
+# A valid PR gets auto-merge (squash); it merges when every required check is green, and
+# epic-flow then moves the ticket on Project #7.
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, reopened, edited, synchronize, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  ticket-title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Title starts with [E<n>-T<n>]
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if ! printf '%s' "$TITLE" | grep -Eq '^\[E[0-9]+-T[0-9]+\] .+'; then
+            echo "::error::PR title must start with the ticket key, e.g. '[E16-T3] Add RLS policies'. Got: $TITLE"
+            exit 1
+          fi
+      - name: Turn on auto-merge
+        if: ${{ !github.event.pull_request.draft }}
+        env:
+          # a PAT, not GITHUB_TOKEN: merges made with GITHUB_TOKEN do not trigger epic-flow
+          GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge "$PR" --auto --squash --delete-branch
