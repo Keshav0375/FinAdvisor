@@ -1,6 +1,6 @@
 name: pr-ticket
 
-# PRs into master: the title must start with the ticket key, e.g. "[E16-T3] Add RLS policies".
+# PRs into master: the title must start with the ticket key, e.g. "[Fin-E16T03] Add RLS policies".
 # A valid PR gets auto-merge (squash); it merges when every required check is green, and
 # epic-flow then moves the ticket on Project #7.
 on:
@@ -17,12 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Title starts with [E<n>-T<n>]
+      - name: Title starts with [Fin-E<n>T<nn>]
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
-          if ! printf '%s' "$TITLE" | grep -Eq '^\[E[0-9]+-T[0-9]+\] .+'; then
-            echo "::error::PR title must start with the ticket key, e.g. '[E16-T3] Add RLS policies'. Got: $TITLE"
+          if ! printf '%s' "$TITLE" | grep -Eq '^\[Fin-E[0-9]+T[0-9]{2}\] .+'; then
+            echo "::error::PR title must start with the ticket key, e.g. '[Fin-E16T03] Add RLS policies'. Got: $TITLE"
             exit 1
           fi
       - name: Turn on auto-merge
