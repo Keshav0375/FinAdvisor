@@ -1,0 +1,86 @@
+"""Strict one-epic flow for GitHub Project #7.
+
+One epic is In progress at a time, in ORDER. The "Ticket board" view shows only that epic's tickets.
+When every sub-issue of the active epic is closed, the epic is set to Closed (the project's
+auto-close workflow then closes the issue) and the next epic in ORDER becomes In progress.
+Items with no Status get Ready (closed issues get Closed). Safe to run again at any time.
+Needs GH_TOKEN with the project and repo scopes.
+"""
+import json
+import subprocess
+import sys
+
+OWNER, REPO, PROJECT = "Keshav0375", "FinAdvisor", "PVT_kwHOBTMg2M4BqpYO"
+TICKET_VIEW = "Ticket board"
+# Epic issue numbers in work order (fewest waits on later epics first).
+ORDER = [1, 356, 355, 361, 357, 358, 359, 354, 360]  # E0 E16 E15 E21 E17 E18 E19 E14 E20
+
+
+def gql(query, **variables):
+    args = ["gh", "api", "graphql", "-f", f"query={query}"]
+    for k, v in variables.items():
+        args += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
+    r = subprocess.run(args, capture_output=True, text=True)
+    data = json.loads(r.stdout or "{}")
+    if r.returncode or data.get("errors"):
+        sys.exit(f"graphql failed: {r.stdout} {r.stderr}")
+    return data["data"]
+
+
+def load():
+    meta = gql('query($p:ID!){node(id:$p){... on ProjectV2{field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}'
+               ' views(first:50){nodes{id name}}}}}', p=PROJECT)["node"]
+    items, cursor = [], None
+    while True:
+        page = gql('query($p:ID!,$c:String){node(id:$p){... on ProjectV2{items(first:100,after:$c){pageInfo{hasNextPage endCursor}'
+                   ' nodes{id content{... on Issue{number state parent{number}}} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}',
+                   p=PROJECT, **({"c": cursor} if cursor else {}))["node"]["items"]
+        items += [i for i in page["nodes"] if i["content"]]
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        cursor = page["pageInfo"]["endCursor"]
+    return meta, items
+
+
+def main():
+    meta, items = load()
+    field = meta["field"]["id"]
+    opt = {o["name"]: o["id"] for o in meta["field"]["options"]}
+    by_num = {i["content"]["number"]: i for i in items}
+    status = {n: (i["fieldValueByName"] or {}).get("name") for n, i in by_num.items()}
+
+    def set_status(num, name):
+        if status.get(num) == name:
+            return
+        gql('mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,'
+            'value:{singleSelectOptionId:$o}}){projectV2Item{id}}}', p=PROJECT, i=by_num[num]["id"], f=field, o=opt[name])
+        print(f"#{num}: {status.get(num)} -> {name}")
+        status[num] = name
+
+    for num, item in by_num.items():
+        if status[num] is None:
+            set_status(num, "Closed" if item["content"]["state"] == "CLOSED" else "Ready")
+
+    def epic_done(epic):
+        kids = [i for i in items if (i["content"]["parent"] or {}).get("number") == epic]
+        return bool(kids) and all(k["content"]["state"] == "CLOSED" for k in kids)
+
+    active = None
+    for epic in ORDER:
+        if epic_done(epic):
+            set_status(epic, "Closed")
+        elif active is None:
+            active = epic
+            set_status(epic, "In progress")
+        elif status[epic] == "In progress":
+            set_status(epic, "Ready")
+
+    view = next((v["id"] for v in meta["views"]["nodes"] if v["name"] == TICKET_VIEW), None)
+    flt = f'level:Task parent-issue:"{OWNER}/{REPO}#{active}"' if active else "level:Task"
+    if view:
+        gql('mutation($v:ID!,$f:String!){updateProjectV2View(input:{viewId:$v,filter:$f}){projectV2View{id}}}', v=view, f=flt)
+    print(f"active epic: #{active}; {TICKET_VIEW} filter: {flt}")
+
+
+if __name__ == "__main__":
+    main()
