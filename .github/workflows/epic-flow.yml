@@ -1,0 +1,26 @@
+name: epic-flow
+
+# Keeps Project #7 on one epic at a time (see .github/scripts/epic_flow.py).
+on:
+  issues:
+    types: [closed, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: epic-flow
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  flow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move the active epic
+        env:
+          # GITHUB_TOKEN cannot write user-owned projects; needs a PAT with project + repo scopes.
+          GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+        run: python3 .github/scripts/epic_flow.py
