@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, master]
   push:
-    branches: [main]
+    branches: [main, master]
 
 # Read-only token for every job; no job here needs more (deploy and WIF come in E10).
 permissions:
