@@ -1,7 +1,7 @@
 # CI
 
-Workflow: `.github/workflows/ci.yml` (name `CI`). Runs on every pull request to `main` and every
-push to `main`. Token is read-only (`permissions: contents: read`), a newer push cancels the
+Workflow: `.github/workflows/ci.yml` (name `CI`). Runs on every pull request to `main`
+or `master` (the v3 build branch) and every push to either. Token is read-only (`permissions: contents: read`), a newer push cancels the
 superseded run of the same pull request, every action is pinned to a full commit SHA with its tag in
 a comment, and no job reads a repository secret: all test credentials are throwaway values built
 inside the workflow (the integration database password is `ci-<run_id>-<run_attempt>`).

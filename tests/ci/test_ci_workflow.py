@@ -36,8 +36,9 @@ def job_block(name: str) -> str:
 
 
 class WorkflowPolicyTest(unittest.TestCase):
-    def test_triggers_are_pull_request_and_push_to_main(self) -> None:
-        self.assertRegex(CI, r"(?m)^on:\n  pull_request:\n    branches: \[main\]\n  push:\n    branches: \[main\]\n")
+    def test_triggers_are_pull_request_and_push_to_main_and_master(self) -> None:
+        branches = r"    branches: \[main, master\]\n"
+        self.assertRegex(CI, rf"(?m)^on:\n  pull_request:\n{branches}  push:\n{branches}")
 
     def test_top_level_permissions_are_read_only(self) -> None:
         self.assertRegex(CI, r"(?m)^permissions:\n  contents: read\n")
