@@ -1,8 +1,8 @@
 # CI
 
 Workflow: `.github/workflows/ci.yml` (name `CI`). Runs on every pull request to `main`
-or `master` (the v3 build branch) and every push to either. Token is read-only (`permissions: contents: read`), a newer push cancels the
-superseded run of the same pull request, every action is pinned to a full commit SHA with its tag in
+or `master` (the v3 build branch) and every push to either. Token is read-only
+(`permissions: contents: read`), a newer push cancels the superseded run of the same pull request, every action is pinned to a full commit SHA with its tag in
 a comment, and no job reads a repository secret: all test credentials are throwaway values built
 inside the workflow (the integration database password is `ci-<run_id>-<run_attempt>`).
 
@@ -57,20 +57,20 @@ the run link in the table below, then delete the branch. Nothing is merged.
 
 ### Results
 
-Recorded when the pull request runs on GitHub (the builder cannot start GitHub runs). Status
-PENDING means no run link exists yet.
+Run on 2026-12-20 from commit `dcee150`, one draft pull request per control, all closed without a merge.
+The green run with the defaults is in [PR gate time](#pr-gate-time).
 
-| Control | Run link | Status |
+| Control | Run | Result |
 | --- | --- | --- |
-| ruff | | PENDING |
-| mypy | | PENDING |
-| unit test | | PENDING |
-| integration test | | PENDING |
-| eslint | | PENDING |
-| TypeScript | | PENDING |
-| vitest | | PENDING |
-| retired model id | | PENDING |
-| PG major (pg18) | | PENDING |
+| ruff | [50674186896](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674186896) | `backend-static` red at Lint |
+| mypy | [50674192226](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674192226) | `backend-static` red at Type check |
+| unit test | [50674201138](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674201138) | `backend-unit` red at Unit tests |
+| integration test | [50674205434](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674205434) | `backend-integration` red at Integration tests; `backend-unit` also red, because `tests/test_service_gate.py` pins the number of integration tests |
+| eslint | [50674210200](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674210200) | `frontend` red at Lint |
+| TypeScript | [50674215122](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674215122) | `frontend` red at Type check |
+| vitest | [50674219715](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674219715) | `frontend` red at Test |
+| retired model id | [50674226228](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674226228) | `backend-static` red at the model-id step |
+| PG major (pg18) | [50674232141](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674232141) | `backend-integration` red at `check_pg_major.sh`; `backend-static` also red, because `tests/ci` compares the image with `docker-compose.yml` |
 
 Checked locally with the same commands (fresh Poetry 2.1.2 environment, job env, real containers):
 ruff and mypy report errors on a bad snippet (exit 1); `python -m src.model_lifecycle` exits 0 with
@@ -91,4 +91,4 @@ Wall time is `updatedAt - createdAt`.
 
 | Run | Wall time | Status |
 | --- | --- | --- |
-| | | PENDING |
+| [50674017199](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674017199) (PR #442) | 1 min 47 s | green, under 12 minutes |
