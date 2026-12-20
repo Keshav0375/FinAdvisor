@@ -19,9 +19,49 @@ Making these jobs required checks is a branch-protection setting on GitHub, not 
 | `compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
 | `stub-chat-api` | lint, format, unit tests with a coverage floor, image acceptance script for `tools/stub-chat-api` |
 | `terraform-edge` | `terraform fmt`, `validate`, `test` (mocked provider) and the no-NAT policy check for `terraform/edge` |
+| `pip-audit` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
+| `gitleaks` | full history (`fetch-depth: 0`), `gitleaks detect --source . --config .gitleaks.toml` (E0-T14) |
+| `trivy` | `trivy fs` (lockfiles, Dockerfiles, Terraform), then `trivy image` of the backend `runtime` target and the frontend dev image, all with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
 
-Tool versions (Python 3.12, Poetry 2.1.2, Node 20) live in the workflow-level `env`. Out of scope
-here: trivy, gitleaks and pip-audit (E0-T14), deploy and WIF (E10), the eval gate (E7).
+Tool versions (Python 3.12, Poetry 2.1.2, Node 20, and the pinned pip-audit, poetry-plugin-export,
+gitleaks and trivy) live in the workflow-level `env`. The gitleaks and trivy binaries are downloaded
+from the vendor release and checked against a SHA-256 in the same block; to bump one, change the
+version and the checksum together. Out of scope here: deploy and WIF (E10), the eval gate (E7), SBOM
+and image signing.
+
+## Security jobs (E0-T14)
+
+Any finding fails the job. Exceptions are written down with a reason and an expiry date:
+
+- `.gitleaks.toml` extends the default rules and allowlists two test fixtures, each by its exact value.
+  There is no `.gitleaksignore`.
+- `.trivyignore`: every entry sits under a comment with the reason and carries `exp:YYYY-MM-DD`; after
+  that date the entry stops working and the job fails again. Today: the legacy GCP Terraform in
+  `terraform/*.tf` and the `tar` bundled in npm of the frontend image.
+- pip-audit: the `--ignore-vuln` ids in the `pip-audit` job have a comment with reason and expiry.
+- Base images stay pinned by digest. A digest bump is the fix for an image finding; the frontend image
+  also upgrades Debian packages and npm at build time because `node:20-slim` gets no more rebuilds.
+
+Run them locally with the same commands as the jobs (`gitleaks`, `trivy` and `pip-audit` at the versions
+in the workflow `env`):
+
+```
+gitleaks detect --source . --config .gitleaks.toml
+trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed .
+docker build --target runtime -t finadvisor-api:scan backend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-api:scan
+docker build -t finadvisor-frontend:scan frontend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-frontend:scan
+(cd backend && poetry export --with dev --without-hashes -o /tmp/req.txt && pip-audit -r /tmp/req.txt --strict)
+```
+
+### Security negative controls
+
+Same method as above: a draft pull request into `main` per control, run link recorded, closed without a merge.
+
+| Control | Seeded defect | Expected red job | Run link |
+| --- | --- | --- | --- |
+| gitleaks | add `backend/seed_leak.py` with a random AWS-shaped access key (`AKIA` and 16 characters from `A-Z2-7`) and a matching 40-character secret assigned to `aws_secret_access_key`; the default rules flag it and `.gitleaks.toml` does not allow it (the key must not be an `EXAMPLE` key: those are allowlisted by default) | `gitleaks` | pending |
+| pip-audit | in `backend/poetry.lock` set the `urllib3` version to `1.26.4` | `pip-audit` | pending |
+| trivy | in `backend/Dockerfile` change the `runtime` stage to `FROM python:3.8 AS runtime` | `trivy` (image scan) | pending |
 
 ## Scripts
 
