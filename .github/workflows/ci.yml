@@ -124,7 +124,7 @@ jobs:
     # (tests/ci/test_ci_workflow.py checks that they match).
     services:
       postgres:
-        image: pgvector/pgvector:0.8.5-pg16
+        image: pgvector/pgvector:0.8.5-pg18
         env:
           POSTGRES_DB: finadvisor_test
           POSTGRES_USER: ci_test
