@@ -105,6 +105,7 @@ class RealTracer:
         return spans_from_bodies(list(self.sink.bodies))
 
     def exported_bytes(self) -> bytes:
+        self.tracer.flush()
         return b"".join(self.sink.bodies)
 
 
@@ -575,6 +576,7 @@ async def test_agent_turn_exports_no_message_or_tool_content(real: RealTracer) -
         assert "123-45-6789" not in repr(dict(span.attributes))
         assert EMAIL not in repr(dict(span.attributes))
     exported = real.exported_bytes()
+    assert exported
     assert b"123-45-6789" not in exported
     assert EMAIL.encode() not in exported
 
