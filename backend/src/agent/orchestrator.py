@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
 from typing import Any, cast
 
@@ -7,7 +8,7 @@ import anthropic
 import structlog
 
 from src.auth.models import UserClaims
-from src.observability.tracing import Span, Tracer, get_prompt_from_langfuse, open_span
+from src.observability.tracing import Span, Tracer, get_prompt_from_langfuse, open_span, user_hash
 
 from .system_prompt import SYSTEM_PROMPT_VERSION, get_system_prompt
 from .tools import ToolRegistry
@@ -25,11 +26,13 @@ class FinAdvisorAgent:
         tool_registry: ToolRegistry,
         model: str,
         tracer: Tracer | None = None,
+        env_id: str | None = None,
     ) -> None:
         self._client = client
         self._tools = tool_registry
         self._tracer = tracer
         self._model = model
+        self._env_id = env_id
 
     async def run(
         self,
@@ -43,11 +46,12 @@ class FinAdvisorAgent:
         with open_span(
             self._tracer,
             "finadvisor_query",
-            user_id=user.sub,
+            user_id=user_hash(user.sub),
             metadata={
                 "tier": user.tier,
                 "jurisdictions": user.jurisdictions,
                 "prompt_version": SYSTEM_PROMPT_VERSION,
+                "env_id": self._env_id,
             },
         ) as turn:
             async for event in self._run_turn(query, user, turn, max_iterations):
@@ -69,7 +73,10 @@ class FinAdvisorAgent:
 
         messages: list[dict[str, Any]] = [{"role": "user", "content": query}]
 
-        versioned_prompt = get_prompt_from_langfuse(self._tracer, name="finadvisor-system")
+        # The fetch is a blocking SDK call, so it runs off the event loop.
+        versioned_prompt = await asyncio.to_thread(
+            get_prompt_from_langfuse, self._tracer, name="finadvisor-system"
+        )
         system = versioned_prompt if versioned_prompt else get_system_prompt()
 
         for iteration in range(max_iterations):

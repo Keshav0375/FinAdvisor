@@ -39,6 +39,7 @@ from src.observability.tracing import (
     get_prompt_from_langfuse,
     init_tracing,
     open_span,
+    user_hash,
 )
 from src.pii.fallback import RegexRedactor
 
@@ -548,11 +549,21 @@ async def test_agent_turn_records_one_trace_generation_per_iteration_span_per_to
         child = _by_name(spans, name)
         assert child.parent is not None
         assert child.parent.span_id == root.context.span_id
-    assert root.attributes["user.id"] == SARAH_CHEN.sub
+    assert root.attributes["user.id"] == user_hash(SARAH_CHEN.sub)
+    assert SARAH_CHEN.sub not in repr(dict(root.attributes))
     generation = _by_name(spans, "iteration_0").attributes
     assert generation["langfuse.observation.type"] == "generation"
     assert generation["langfuse.observation.model.name"] == "test-model"
     assert "langfuse.observation.usage_details" in generation
+
+
+async def test_agent_turn_metadata_carries_env_id(real: RealTracer) -> None:
+    agent = _agent(real.tracer, _tool_then_answer())
+    agent._env_id = "dev"
+    await _run(agent)
+
+    root = _by_name(real.created_spans(), "finadvisor_query")
+    assert root.attributes["langfuse.observation.metadata.env_id"] == '"dev"'
 
 
 async def test_agent_turn_exports_no_message_or_tool_content(real: RealTracer) -> None:
@@ -563,7 +574,7 @@ async def test_agent_turn_exports_no_message_or_tool_content(real: RealTracer) -
         assert OUTPUT_KEY not in span.attributes
         assert "123-45-6789" not in repr(dict(span.attributes))
         assert EMAIL not in repr(dict(span.attributes))
-    exported = real.exported_bytes() if real.exported_spans() else b""
+    exported = real.exported_bytes()
     assert b"123-45-6789" not in exported
     assert EMAIL.encode() not in exported
 
@@ -647,9 +658,14 @@ def test_open_span_with_a_tracer_records(real: RealTracer) -> None:
 
 
 def test_flush_and_shutdown_reach_the_client(real: RealTracer) -> None:
-    with patch.object(real.tracer._client, "flush") as flush:
+    with (
+        patch.object(real.tracer._client, "flush") as flush,
+        patch.object(real.tracer._client, "shutdown") as shutdown,
+    ):
         real.tracer.flush()
+        real.tracer.shutdown()
     flush.assert_called_once_with()
+    shutdown.assert_called_once_with()
 
 
 # --- prompt fetch fails soft ---------------------------------------------------------------------
@@ -664,7 +680,21 @@ def test_prompt_loaded_from_langfuse() -> None:
     client.get_prompt.return_value.compile.return_value = "v7 prompt"
 
     assert get_prompt_from_langfuse(Tracer(client), name="p", label="staging") == "v7 prompt"
-    client.get_prompt.assert_called_once_with("p", label="staging")
+    client.get_prompt.assert_called_once_with(
+        "p", label="staging", max_retries=0, fetch_timeout_seconds=2
+    )
+
+
+def test_prompt_timeout_comes_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGFUSE_PROMPT_TIMEOUT_S", "7")
+    client = MagicMock()
+    client.get_prompt.return_value.compile.return_value = "p"
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    tracer = Tracer(client, prompt_timeout_s=settings.langfuse_prompt_timeout_s)
+
+    tracer.get_prompt("n", label="production")
+
+    assert client.get_prompt.call_args.kwargs["fetch_timeout_seconds"] == 7
 
 
 def test_prompt_falls_back_when_langfuse_fails(logs: _LogRecorder) -> None:
@@ -673,7 +703,9 @@ def test_prompt_falls_back_when_langfuse_fails(logs: _LogRecorder) -> None:
 
     assert get_prompt_from_langfuse(Tracer(client), fallback="local prompt") == "local prompt"
     assert get_prompt_from_langfuse(Tracer(client)) is None
-    assert logs.named("langfuse_prompt_fallback")
+    record = logs.named("langfuse_prompt_fallback")[0]
+    assert record["error_type"] == "RuntimeError"
+    assert "down" not in repr(record)
 
 
 # --- AC6: one module imports the SDK -------------------------------------------------------------

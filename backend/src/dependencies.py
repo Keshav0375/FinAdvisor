@@ -67,4 +67,5 @@ async def get_agent(
         tool_registry=tool_registry,
         model=settings.llm_model_answer,
         tracer=tracer,
+        env_id=settings.env_profile,
     )

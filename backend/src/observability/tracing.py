@@ -11,6 +11,7 @@ hook, which scrubs the text with the regex PII redactor just before export.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from types import TracebackType
@@ -209,11 +210,17 @@ def _observation_kwargs(
     return kwargs
 
 
+def user_hash(user_id: str) -> str:
+    """Stable short hash of a user id, so no raw id leaves the app (arch 09 `user_hash`)."""
+    return hashlib.sha256(user_id.encode()).hexdigest()[:16]
+
+
 class Tracer:
     """Facade over one Langfuse client. Build it with `init_tracing`."""
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, *, prompt_timeout_s: int = 2) -> None:
         self._client = client
+        self._prompt_timeout_s = prompt_timeout_s
 
     def traced(
         self,
@@ -243,7 +250,11 @@ class Tracer:
 
     def get_prompt(self, name: str, *, label: str) -> str:
         """Fetch and compile a managed prompt. Raises on failure: callers handle it."""
-        compiled: str = self._client.get_prompt(name, label=label).compile()
+        # No retries and a short timeout: a down Langfuse must cost one quick miss, not 3 x 5 s.
+        prompt = self._client.get_prompt(
+            name, label=label, max_retries=0, fetch_timeout_seconds=self._prompt_timeout_s
+        )
+        compiled: str = prompt.compile()
         return compiled
 
     def flush(self) -> None:
@@ -303,7 +314,7 @@ def init_tracing(settings: Settings, *, tracer_provider: Any = None) -> Tracer |
     if client is None:
         return None
     log.info("langfuse_initialized", host=settings.langfuse_host)
-    return Tracer(client)
+    return Tracer(client, prompt_timeout_s=settings.langfuse_prompt_timeout_s)
 
 
 def get_prompt_from_langfuse(
@@ -320,5 +331,5 @@ def get_prompt_from_langfuse(
         log.info("langfuse_prompt_loaded", name=name, label=label)
         return compiled
     except Exception as exc:
-        log.warning("langfuse_prompt_fallback", name=name, error=str(exc))
+        log.warning("langfuse_prompt_fallback", name=name, error_type=type(exc).__name__)
         return fallback if fallback else None

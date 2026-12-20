@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     langfuse_host: str | None = _env("LANGFUSE_HOST", default=None)
     langfuse_public_key: str | None = _env("LANGFUSE_PUBLIC_KEY", default=None)
     langfuse_secret_key: SecretStr | None = _env("LANGFUSE_SECRET_KEY", default=None)
+    # Seconds one managed-prompt fetch may take (no retries); on a miss the local prompt is used.
+    langfuse_prompt_timeout_s: int = _env("LANGFUSE_PROMPT_TIMEOUT_S", default=2, gt=0)
 
     # Seconds /readyz waits for its database check (SELECT 1) before reporting it failing.
     readiness_timeout_s: float = _env("READINESS_TIMEOUT_S", default=2.0, gt=0)
