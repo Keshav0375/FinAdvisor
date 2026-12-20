@@ -128,6 +128,14 @@ class TestLangfuse:
         monkeypatch.setenv("LANGFUSE_SECRET_KEY", "unit-lf-secret")
         assert build().langfuse_enabled is True
 
+    def test_prompt_timeout_default_and_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert build().langfuse_prompt_timeout_s == 2
+        monkeypatch.setenv("LANGFUSE_PROMPT_TIMEOUT_S", "5")
+        assert build().langfuse_prompt_timeout_s == 5
+        monkeypatch.setenv("LANGFUSE_PROMPT_TIMEOUT_S", "0")
+        with pytest.raises(ValidationError):
+            build()
+
 
 class TestModels:
     def test_defaults(self) -> None:

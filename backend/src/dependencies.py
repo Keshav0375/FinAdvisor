@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
-from typing import Any
 
 import anthropic
 import structlog
@@ -14,6 +13,7 @@ from src.auth.jwt import get_current_user
 from src.auth.models import UserClaims
 from src.config import Settings
 from src.db.rls import set_rls_context
+from src.observability.tracing import Tracer
 from src.pii.fallback import RegexRedactor
 from src.retrieval.embeddings import VoyageEmbeddings
 
@@ -50,15 +50,15 @@ def get_llm_client(request: Request) -> anthropic.AsyncAnthropic:
     return request.app.state.llm_client  # type: ignore[no-any-return]
 
 
-def get_langfuse(request: Request) -> Any | None:
-    return getattr(request.app.state, "langfuse", None)
+def get_tracer(request: Request) -> Tracer | None:
+    return getattr(request.app.state, "tracer", None)
 
 
 async def get_agent(
     session: AsyncSession = Depends(get_rls_session),
     embeddings: VoyageEmbeddings = Depends(get_embeddings),
     client: anthropic.AsyncAnthropic = Depends(get_llm_client),
-    langfuse: Any = Depends(get_langfuse),
+    tracer: Tracer | None = Depends(get_tracer),
     settings: Settings = Depends(get_settings),
 ) -> FinAdvisorAgent:
     tool_registry = ToolRegistry(session=session, embeddings=embeddings)
@@ -66,5 +66,6 @@ async def get_agent(
         client=client,
         tool_registry=tool_registry,
         model=settings.llm_model_answer,
-        langfuse=langfuse,
+        tracer=tracer,
+        env_id=settings.env_profile,
     )
