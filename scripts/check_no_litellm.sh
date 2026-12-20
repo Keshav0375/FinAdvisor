@@ -8,6 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # Historical records, this script and its test keep the word on purpose.
 # .claude/settings.local.json is a local tool-permission file, not project code.
 # tests/compose/check_compose.sh asserts that no litellm image is in the compose file.
+# ci.yml runs this script and tests/ci/test_ci_workflow.py asserts that it does, by name.
 ALLOWLIST=(
   'Story-Reports/'
   'TODO.md'
@@ -17,6 +18,8 @@ ALLOWLIST=(
   'scripts/check_no_litellm.sh'
   'backend/tests/test_check_no_litellm.py'
   'tests/compose/check_compose.sh'
+  '.github/workflows/ci.yml'
+  'tests/ci/test_ci_workflow.py'
   '.claude/settings.local.json'
 )
 
