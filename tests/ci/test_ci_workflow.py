@@ -150,7 +150,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertIn("expire 2027-", job_block("pip-audit"))
         block = job_block("gitleaks")
         self.assertIn("fetch-depth: 0", block)
-        self.assertIn("detect --source . --config .gitleaks.toml", block)
+        self.assertIn("git --log-opts=HEAD --config .gitleaks.toml", block)
         self.assertNotIn("--exit-code 0", block)
         block = job_block("trivy")
         self.assertEqual(block.count("--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed"), 3)

@@ -390,7 +390,7 @@ jobs:
             --ignore-vuln PYSEC-2026-1325 --ignore-vuln PYSEC-2026-4298
 
   gitleaks:
-    # Secrets in the whole git history of the PR, with the default rules plus .gitleaks.toml.
+    # Secrets in the git history reachable from the PR commit, with the default rules plus .gitleaks.toml.
     # The binary is run directly: the gitleaks action needs a licence key for organisations.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -407,7 +407,8 @@ jobs:
 
       - name: Scan history
         run: |
-          "${RUNNER_TEMP}/gitleaks" detect --source . --config .gitleaks.toml --redact --verbose
+          # HEAD only: other branches on origin must not turn this PR red.
+          "${RUNNER_TEMP}/gitleaks" git --log-opts=HEAD --config .gitleaks.toml --redact --verbose
 
   trivy:
     # Vulnerabilities and IaC misconfigurations in the repo (lockfiles, Dockerfiles, Terraform) and in

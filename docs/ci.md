@@ -20,7 +20,7 @@ Making these jobs required checks is a branch-protection setting on GitHub, not 
 | `stub-chat-api` | lint, format, unit tests with a coverage floor, image acceptance script for `tools/stub-chat-api` |
 | `terraform-edge` | `terraform fmt`, `validate`, `test` (mocked provider) and the no-NAT policy check for `terraform/edge` |
 | `pip-audit` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
-| `gitleaks` | full history (`fetch-depth: 0`), `gitleaks detect --source . --config .gitleaks.toml` (E0-T14) |
+| `gitleaks` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
 | `trivy` | `trivy fs` (lockfiles, Dockerfiles, Terraform), then `trivy image` of the backend `runtime` target and the frontend dev image, all with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
 
 Tool versions (Python 3.12, Poetry 2.1.2, Node 20, and the pinned pip-audit, poetry-plugin-export,
@@ -46,7 +46,7 @@ Run them locally with the same commands as the jobs (`gitleaks`, `trivy` and `pi
 in the workflow `env`):
 
 ```
-gitleaks detect --source . --config .gitleaks.toml
+gitleaks git --log-opts=HEAD --config .gitleaks.toml
 trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed .
 docker build --target runtime -t finadvisor-api:scan backend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-api:scan
 docker build -t finadvisor-frontend:scan frontend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-frontend:scan
@@ -59,7 +59,7 @@ Same method as above: a draft pull request into `main` per control, run link rec
 
 | Control | Seeded defect | Expected red job | Run link |
 | --- | --- | --- | --- |
-| gitleaks | add `backend/seed_leak.py` with a random AWS-shaped access key (`AKIA` and 16 characters from `A-Z2-7`) and a matching 40-character secret assigned to `aws_secret_access_key`; the default rules flag it and `.gitleaks.toml` does not allow it (the key must not be an `EXAMPLE` key: those are allowlisted by default) | `gitleaks` | pending |
+| gitleaks | add a tracked `backend/seed_leak.py` that assigns a random 32-character alphanumeric string to `api_key`; the default `generic-api-key` rule flags it and `.gitleaks.toml` does not allow it (GitHub push protection does not block this shape, unlike AWS keys) | `gitleaks` | pending |
 | pip-audit | in `backend/poetry.lock` set the `urllib3` version to `1.26.4` | `pip-audit` | pending |
 | trivy | in `backend/Dockerfile` change the `runtime` stage to `FROM python:3.8 AS runtime` | `trivy` (image scan) | pending |
 
