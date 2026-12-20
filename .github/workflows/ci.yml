@@ -31,6 +31,7 @@ jobs:
       DB_HOST: localhost
       DB_PORT: "5432"
       DB_NAME: finadvisor_static
+      LLM_MODEL_ANSWER: claude-sonnet-4-20250514
       DB_USER: ci_static
       DB_PASSWORD: ci-static-${{ github.run_id }}
       DB_POOL_SIZE: "5"
