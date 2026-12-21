@@ -19,9 +19,51 @@ Making these jobs required checks is a branch-protection setting on GitHub, not 
 | `compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
 | `stub-chat-api` | lint, format, unit tests with a coverage floor, image acceptance script for `tools/stub-chat-api` |
 | `terraform-edge` | `terraform fmt`, `validate`, `test` (mocked provider) and the no-NAT policy check for `terraform/edge` |
+| `pip-audit` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
+| `gitleaks` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
+| `trivy` | `trivy fs` (lockfiles, Dockerfiles, Terraform), then `trivy image` of the backend `runtime` target and the frontend dev image, all with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
 
-Tool versions (Python 3.12, Poetry 2.1.2, Node 20) live in the workflow-level `env`. Out of scope
-here: trivy, gitleaks and pip-audit (E0-T14), deploy and WIF (E10), the eval gate (E7).
+Tool versions (Python 3.12, Poetry 2.1.2, Node 20, and the pinned pip-audit, poetry-plugin-export,
+gitleaks and trivy) live in the workflow-level `env`. The gitleaks and trivy binaries are downloaded
+from the vendor release and checked against a SHA-256 in the same block; to bump one, change the
+version and the checksum together. Out of scope here: deploy and WIF (E10), the eval gate (E7), SBOM
+and image signing.
+
+## Security jobs (E0-T14)
+
+Any finding fails the job. Exceptions are written down with a reason and an expiry date:
+
+- `.gitleaks.toml` extends the default rules and allowlists one test fixture (the probe marker in `backend/tests/test_probes.py`) by its exact value and path.
+  There is no `.gitleaksignore`.
+- `.trivyignore`: every entry sits under a comment with the reason and carries `exp:YYYY-MM-DD`; after
+  that date the entry stops working and the job fails again. Today: the legacy GCP Terraform in
+  `terraform/*.tf` and the `tar` bundled in npm of the frontend image.
+- pip-audit: the `--ignore-vuln` ids in the `pip-audit` job have a comment with reason and expiry.
+- Base images stay pinned by digest. A digest bump is the fix for an image finding; the frontend image
+  also upgrades Debian packages and npm at build time because `node:20-slim` gets no more rebuilds.
+
+Run them locally with the same commands as the jobs (`gitleaks`, `trivy` and `pip-audit` at the versions
+in the workflow `env`):
+
+```
+gitleaks git --log-opts=HEAD --config .gitleaks.toml
+trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed .
+docker build --target runtime -t finadvisor-api:scan backend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-api:scan
+docker build -t finadvisor-frontend:scan frontend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-frontend:scan
+(cd backend && poetry export --with dev --without-hashes -o /tmp/req.txt && pip-audit -r /tmp/req.txt --strict)
+```
+
+### Security negative controls
+
+Same method as above: a draft pull request into `main` per control, run link recorded, closed without a merge.
+Run on 2026-12-20, draft pull requests #453 to #456, all closed after the runs.
+
+| Control | Seeded defect | Expected red job | Run link |
+| --- | --- | --- | --- |
+| clean (PR #453) | none | none | `pip-audit` pass ([50701962040](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701962040/job/156452671470)), `gitleaks` pass ([50701962040](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701962040/job/156452671477)), `trivy` pass ([50701962040](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701962040/job/156452671450)) |
+| pip-audit (PR #454) | in `backend/poetry.lock` set the `urllib3` version to `1.26.4` | `pip-audit` | `pip-audit` red ([50701971868](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701971868/job/156452705152)); `trivy` fs is also red on the same lock, as expected |
+| gitleaks (PR #455) | add a tracked `backend/seed_leak.py` that assigns a random 32-character alphanumeric string to `api_key`; the default `generic-api-key` rule flags it and `.gitleaks.toml` does not allow it (an AWS `AKIA` key is blocked by GitHub push protection, and allowlisted examples do not fire) | `gitleaks` | `gitleaks` red ([50701982501](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701982501/job/156452739470)) |
+| trivy (PR #456) | in `backend/Dockerfile` change the `runtime` stage to `FROM python:3.8 AS runtime` | `trivy` (image scan) | `trivy` red ([50701998293](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701998293/job/156452790631)) |
 
 ## Scripts
 

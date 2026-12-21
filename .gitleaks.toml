@@ -1,0 +1,12 @@
+# gitleaks config (E0-T14): the default rules plus one allowlisted test fixture, by its exact value
+# and only in its own file, so that any other secret is still found. No .gitleaksignore (tests/ci).
+title = "FinAdvisor gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Marker string that backend/tests/test_probes.py checks is never echoed in probe output; not a credential. Needed for commit b850ef3, which predates the inline gitleaks:allow."
+condition = "AND"
+paths = ['''backend/tests/test_probes\.py''']
+regexes = ['''boom-secret-marker-7731''']
