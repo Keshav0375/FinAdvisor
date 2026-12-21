@@ -33,7 +33,7 @@ and image signing.
 
 Any finding fails the job. Exceptions are written down with a reason and an expiry date:
 
-- `.gitleaks.toml` extends the default rules and allowlists two test fixtures, each by its exact value.
+- `.gitleaks.toml` extends the default rules and allowlists one test fixture (the probe marker in `backend/tests/test_probes.py`) by its exact value and path.
   There is no `.gitleaksignore`.
 - `.trivyignore`: every entry sits under a comment with the reason and carries `exp:YYYY-MM-DD`; after
   that date the entry stops working and the job fails again. Today: the legacy GCP Terraform in
