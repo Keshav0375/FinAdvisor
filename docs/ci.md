@@ -56,12 +56,14 @@ docker build -t finadvisor-frontend:scan frontend && trivy image --severity HIGH
 ### Security negative controls
 
 Same method as above: a draft pull request into `main` per control, run link recorded, closed without a merge.
+Run on 2026-12-20, draft pull requests #453 to #456, all closed after the runs.
 
 | Control | Seeded defect | Expected red job | Run link |
 | --- | --- | --- | --- |
-| gitleaks | add a tracked `backend/seed_leak.py` that assigns a random 32-character alphanumeric string to `api_key`; the default `generic-api-key` rule flags it and `.gitleaks.toml` does not allow it (GitHub push protection does not block this shape, unlike AWS keys) | `gitleaks` | pending |
-| pip-audit | in `backend/poetry.lock` set the `urllib3` version to `1.26.4` | `pip-audit` | pending |
-| trivy | in `backend/Dockerfile` change the `runtime` stage to `FROM python:3.8 AS runtime` | `trivy` (image scan) | pending |
+| clean (PR #453) | none | none | `pip-audit` pass ([50701962040](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701962040/job/156452671470)), `gitleaks` pass ([50701962040](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701962040/job/156452671477)), `trivy` pass ([50701962040](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701962040/job/156452671450)) |
+| pip-audit (PR #454) | in `backend/poetry.lock` set the `urllib3` version to `1.26.4` | `pip-audit` | `pip-audit` red ([50701971868](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701971868/job/156452705152)); `trivy` fs is also red on the same lock, as expected |
+| gitleaks (PR #455) | add a tracked `backend/seed_leak.py` that assigns a random 32-character alphanumeric string to `api_key`; the default `generic-api-key` rule flags it and `.gitleaks.toml` does not allow it (an AWS `AKIA` key is blocked by GitHub push protection, and allowlisted examples do not fire) | `gitleaks` | `gitleaks` red ([50701982501](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701982501/job/156452739470)) |
+| trivy (PR #456) | in `backend/Dockerfile` change the `runtime` stage to `FROM python:3.8 AS runtime` | `trivy` (image scan) | `trivy` red ([50701998293](https://github.com/Keshav0375/FinAdvisor/actions/runs/50701998293/job/156452790631)) |
 
 ## Scripts
 
