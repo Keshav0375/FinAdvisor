@@ -28,17 +28,10 @@ REPO_ROOT = BACKEND_DIR.parent
 TESTS_DIR = BACKEND_DIR / "tests"
 SUBPROCESS_TIMEOUT_S = 120
 
-# Every test that used `requires_db` before E0-T12 (30, counted by running the old suite without
-# a database), per file. The Kafka test is new.
+# Every kept test that used `requires_db` before E0-T12, per file (E0-T16 removed the v2 ones).
 FORMER_REQUIRES_DB = {
-    "test_lookup_factsheet.py": 6,
-    "test_lookup_suitability.py": 5,
     "test_migrations.py": 5,
     "test_probes_integration.py": 2,
-    "test_rls.py": 3,
-    "test_rls_context.py": 2,
-    "test_rls_e2e.py": 5,
-    "test_search_kb.py": 2,
 }
 # Integration tests added since, per file: the Kafka reachability test (E0-T12) and the Postgres
 # race test of the test helpers (E0-T15).
@@ -230,7 +223,9 @@ def test_integration_tests_fail_when_services_are_required_and_the_db_is_down() 
         **{**FULL_ENV, "DB_HOST": "127.0.0.1", "DB_PORT": str(_closed_port())},
         REQUIRE_SERVICES="1",
     )
-    result = _pytest(["tests/test_rls_context.py", "-m", "integration", "-q", "--tb=line"], env)
+    result = _pytest(
+        ["tests/test_probes_integration.py", "-m", "integration", "-q", "--tb=line"], env
+    )
     assert result.returncode != 0, result.stdout
     assert "2 failed" in result.stdout, result.stdout
     assert "skipped" not in result.stdout, result.stdout
@@ -241,7 +236,7 @@ def test_integration_tests_skip_naming_postgres_when_services_are_not_required()
     env = _subprocess_env(
         **{**FULL_ENV, "DB_HOST": "127.0.0.1", "DB_PORT": str(_closed_port())},
     )
-    result = _pytest(["tests/test_rls_context.py", "-m", "integration", "-q", "-rs"], env)
+    result = _pytest(["tests/test_probes_integration.py", "-m", "integration", "-q", "-rs"], env)
     assert result.returncode == 0, result.stdout
     assert "2 skipped" in result.stdout, result.stdout
     assert "PostgreSQL not reachable" in result.stdout
@@ -249,7 +244,7 @@ def test_integration_tests_skip_naming_postgres_when_services_are_not_required()
 
 def test_integration_tests_skip_when_no_database_is_configured() -> None:
     result = _pytest(
-        ["tests/test_rls_context.py", "-m", "integration", "-q", "-rs"], _subprocess_env()
+        ["tests/test_probes_integration.py", "-m", "integration", "-q", "-rs"], _subprocess_env()
     )
     assert result.returncode == 0, result.stdout
     assert "2 skipped" in result.stdout, result.stdout
@@ -265,7 +260,7 @@ def _collect(marker_expression: str, env: dict[str, str]) -> list[str]:
     return [line for line in result.stdout.splitlines() if "::" in line]
 
 
-def test_unit_selection_has_no_integration_and_no_live_tests() -> None:
+def test_unit_selection_has_no_integration_tests() -> None:
     env = _subprocess_env(
         **{**FULL_ENV, "DB_HOST": "127.0.0.1", "DB_PORT": str(_closed_port())},
     )
@@ -273,7 +268,6 @@ def test_unit_selection_has_no_integration_and_no_live_tests() -> None:
     integration = _collect("integration", env)
     assert unit
     assert set(unit).isdisjoint(integration)
-    assert not any(i.startswith("tests/test_embeddings.py::") for i in unit), "live is deselected"
     assert not any(i.startswith("tests/integration/") for i in unit)
 
 
@@ -393,7 +387,7 @@ def test_demo_env_file_boots_settings_without_real_secrets(
     for key, value in values.items():
         monkeypatch.setenv(key, value)
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert len(settings.jwt_secret.get_secret_value()) >= 32
+    assert settings.anthropic_api_key.get_secret_value()
     assert values["DB_PORT"] == values["POSTGRES_HOST_PORT"]
     # The broker's in-network (19092) and controller (29093) listeners already use these ports.
     assert values["KAFKA_HOST_PORT"] not in {"19092", "29093"}

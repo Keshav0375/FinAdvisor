@@ -77,13 +77,13 @@ def test_migrate_upgrades_to_head_with_the_repo_alembic_ini(
 def test_invalid_config_logs_field_names_and_types_but_never_values(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    rejected = "short-jwt-9f3a"
-    monkeypatch.setenv("JWT_SECRET", rejected)
+    rejected = "replace_me"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", rejected)
     monkeypatch.setenv("DB_PORT", "not-a-port-7c1e")
     assert entrypoint.main(["jobs", "migrate"]) == 1
     out = capsys.readouterr().out
     assert "config_invalid" in out
-    assert '"field": "JWT_SECRET"' in out and '"field": "DB_PORT"' in out
+    assert '"field": "ANTHROPIC_API_KEY"' in out and '"field": "DB_PORT"' in out
     assert '"type": "value_error"' in out and '"type": "int_parsing"' in out
     assert rejected not in out
     assert "not-a-port-7c1e" not in out

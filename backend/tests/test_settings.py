@@ -8,15 +8,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from src.config import JWT_SECRET_MIN_LENGTH, PLACEHOLDER_SECRETS, Settings
+from src.config import PLACEHOLDER_SECRETS, Settings
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 REQUIRED_KEYS = [
     "ANTHROPIC_API_KEY",
-    "VOYAGE_API_KEY",
     "DB_PASSWORD",
-    "JWT_SECRET",
     "DB_HOST",
     "DB_NAME",
     "DB_USER",
@@ -24,7 +22,7 @@ REQUIRED_KEYS = [
     "DB_STATEMENT_TIMEOUT_MS",
 ]
 
-SECRET_KEYS = ["ANTHROPIC_API_KEY", "VOYAGE_API_KEY", "DB_PASSWORD", "JWT_SECRET"]
+SECRET_KEYS = ["ANTHROPIC_API_KEY", "DB_PASSWORD"]
 
 
 def build() -> Settings:
@@ -75,20 +73,6 @@ class TestRequiredKeys:
         )
         for key in SECRET_KEYS:
             assert values[key].strip().lower() in PLACEHOLDER_SECRETS
-
-    def test_jwt_secret_too_short_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        short = "s" * (JWT_SECRET_MIN_LENGTH - 1)
-        monkeypatch.setenv("JWT_SECRET", short)
-        with pytest.raises(ValidationError) as exc:
-            build()
-        message = str(exc.value)
-        assert "JWT_SECRET" in message
-        assert str(JWT_SECRET_MIN_LENGTH) in message
-        assert short not in message
-
-    def test_jwt_secret_at_minimum_length_ok(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("JWT_SECRET", "s" * JWT_SECRET_MIN_LENGTH)
-        assert build().jwt_secret.get_secret_value() == "s" * JWT_SECRET_MIN_LENGTH
 
     def test_short_other_secrets_still_ok(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("DB_PASSWORD", "x")
@@ -145,7 +129,6 @@ class TestModels:
         assert settings.llm_model_judge == "claude-haiku-5-5"
         assert settings.llm_model_fallback == "claude-sonnet-4-6"
         assert settings.llm_fallback_enabled is False
-        assert settings.llm_max_iterations == 3
         assert settings.anthropic_base_url == "https://api.anthropic.com"
 
     def test_judge_equal_to_answer_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,82 +145,6 @@ class TestModels:
             build()
         for key in SECRET_KEYS:
             assert settings_env[key] not in str(exc.value)
-
-
-class TestEcfrRateLimit:
-    def test_default_is_one_request_per_second_and_not_required(self) -> None:
-        assert "CONNECTOR_RATE_RPS_ECFR" not in REQUIRED_KEYS
-        assert build().ecfr_rate_limit_rps == 1.0
-
-    def test_env_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("CONNECTOR_RATE_RPS_ECFR", "0.5")
-        assert build().ecfr_rate_limit_rps == 0.5
-
-    @pytest.mark.parametrize("value", ["0", "-1", "abc"])
-    def test_bad_value_rejected_naming_the_variable(
-        self, monkeypatch: pytest.MonkeyPatch, value: str
-    ) -> None:
-        monkeypatch.setenv("CONNECTOR_RATE_RPS_ECFR", value)
-        with pytest.raises(ValidationError) as exc:
-            build()
-        assert "CONNECTOR_RATE_RPS_ECFR" in str(exc.value)
-
-    def test_env_example_documents_the_default(self) -> None:
-        example = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8")
-        assert "CONNECTOR_RATE_RPS_ECFR=1.0" in example
-
-
-class TestEurlexRateLimit:
-    def test_eurlex_rate_limit_config_present(self) -> None:
-        # The ticket calls it EURLEX_RATE_LIMIT_RPS; the env name follows arch 06 section 6.7
-        # (CONNECTOR_RATE_RPS_<SOURCE>) and the field is `eurlex_rate_limit_rps`.
-        assert "CONNECTOR_RATE_RPS_EURLEX" not in REQUIRED_KEYS
-        assert build().eurlex_rate_limit_rps == 1.0
-        example = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8")
-        assert "CONNECTOR_RATE_RPS_EURLEX=1.0" in example
-
-    def test_env_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("CONNECTOR_RATE_RPS_EURLEX", "0.5")
-        assert build().eurlex_rate_limit_rps == 0.5
-
-    @pytest.mark.parametrize("value", ["0", "-1", "abc"])
-    def test_bad_value_rejected_naming_the_variable(
-        self, monkeypatch: pytest.MonkeyPatch, value: str
-    ) -> None:
-        monkeypatch.setenv("CONNECTOR_RATE_RPS_EURLEX", value)
-        with pytest.raises(ValidationError) as exc:
-            build()
-        assert "CONNECTOR_RATE_RPS_EURLEX" in str(exc.value)
-
-
-class TestFcaApiRateLimit:
-    def test_default_is_one_request_per_second_and_not_required(self) -> None:
-        assert "FCA_API_RATE_LIMIT_RPS" not in REQUIRED_KEYS
-        assert build().fca_api_rate_limit_rps == 1.0
-
-    def test_env_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("FCA_API_RATE_LIMIT_RPS", "0.5")
-        assert build().fca_api_rate_limit_rps == 0.5
-
-    @pytest.mark.parametrize("value", ["0", "-1", "abc"])
-    def test_bad_value_rejected_naming_the_variable(
-        self, monkeypatch: pytest.MonkeyPatch, value: str
-    ) -> None:
-        monkeypatch.setenv("FCA_API_RATE_LIMIT_RPS", value)
-        with pytest.raises(ValidationError) as exc:
-            build()
-        assert "FCA_API_RATE_LIMIT_RPS" in str(exc.value)
-
-    def test_app_boot_does_not_depend_on_other_fca_settings(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # The spike's mode and key are not global config (E11-T20 owns them): even a bad value
-        # for them must not stop the app from booting.
-        monkeypatch.setenv("FCA_API_MODE", "live")
-        monkeypatch.setenv("FCA_API_KEY", "demo-fca-key")
-        build()
-        fca_fields = [name for name in Settings.model_fields if name.startswith("fca_api_")]
-        assert fca_fields == ["fca_api_rate_limit_rps"]
 
 
 class TestAnthropicBaseUrl:

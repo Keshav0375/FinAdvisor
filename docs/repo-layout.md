@@ -1,0 +1,42 @@
+# Repository layout
+
+E0-T16 removed the v2 application code. This is what stays and why. Everything else is built again
+in E1 and later epics.
+
+| Path | Why it stays |
+|------|--------------|
+| `backend/src/main.py`, `api/probes.py` | The FastAPI app and the `/healthz` and `/readyz` probes (E0-T2). |
+| `backend/src/config.py` | The one typed `Settings` class; every knob and its env var (E0-T3). |
+| `backend/src/entrypoint.py` | `api` and `jobs migrate` entrypoints used by the image and compose (E0-T5). |
+| `backend/src/errors.py` | `FinAdvisorError` base and `AuthorizationError`, mapped to HTTP in `main.py`. |
+| `backend/src/db/` | Async engine builder and the migration guard (E0-T5). |
+| `backend/src/observability/` | structlog setup and the Langfuse SDK 5.x tracing wrapper (E0-T8). |
+| `backend/src/model_lifecycle.py` | Retired-model check run in CI (E0-T4). |
+| `backend/src/pii/` | Redactor interface and regex fallback, used by the tracing masker. `redactor.py` and `PII_MODE` (the DLP mode) are pruned later. |
+| `backend/migrations/`, `backend/db/schema.sql`, `backend/alembic.ini` | Baseline schema, revision `0001`. |
+| `backend/tests/` | Tests of the above, the helpers in `tests/helpers/` (HTTP replay, race harness, Kafka stop, OTLP sink) and the Docker image check. |
+| `backend/Dockerfile`, `backend/pyproject.toml`, `backend/poetry.lock`, `backend/ruff.toml` | Image and tooling of the backend. |
+| `docker-compose.yml`, `docker-compose.override.yml`, `.env.example`, `.env.integration` | Local stack: postgres, kafka, migrate, api. |
+| `.github/workflows/ci.yml`, `.gitleaks.toml`, `.trivyignore`, `ci/pg_major` | CI gate (E0-T13, E0-T14). |
+| `.github/workflows/epic-flow.yml`, `pr-ticket.yml`, `.github/scripts/epic_flow.py` | Board automation: PR to ticket link, next epic start. |
+| `scripts/` | the ADR-005 gateway policy guard, `check_pg_major.sh`, `check_no_skips.sh`. |
+| `tests/ci/`, `tests/compose/` | Stdlib tests of the CI scripts and workflow, and the compose acceptance check. |
+| `Makefile`, `pyproject.toml`, `poetry.lock` | Test entry points and the root tooling environment. |
+| `docs/` | CI, testing and this page. |
+
+Removed in E0-T16: the agent, retrieval, auth and ingest code, the Vite frontend, the Terraform
+(GCP) stack, `tools/stub-chat-api`, the synthetic corpus and eval data, and the v2 tests and
+docs that covered them. Git history keeps all of it.
+
+## Architecture references
+
+The v3 architecture lives in the sage repository (`context/finadvisor/arch/`):
+
+- `deep-dive/00-as-built-baseline.md#3-containers-and-components`
+- `deep-dive/00-as-built-baseline.md#13-gap-register`
+- `deep-dive/11-tech-stack.md#111-runtime-and-application`
+- `deep-dive/11-tech-stack.md#115-compute-network-iac-delivery`
+- `deep-dive/11-tech-stack.md#117-rejected-or-retired-history-not-current`
+- `deep-dive/14-delivery-workflows.md#143-pr-ci-d17`
+- `deep-dive/14-delivery-workflows.md#1412-superseded-v2-gcp`
+- `decision-logs.md#adr-053`

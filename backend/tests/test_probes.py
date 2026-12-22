@@ -159,11 +159,11 @@ async def test_healthz_touches_no_dependency(client_for: Any) -> None:
     assert response.json() == {"status": "ok"}
 
 
-async def test_api_health_route_is_kept() -> None:
+async def test_v2_api_router_is_not_mounted() -> None:
     app = create_app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/api/health")
-    assert response.status_code == 200
+    assert response.status_code == 404
 
 
 def test_readiness_timeout_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,7 +264,6 @@ async def test_app_starts_with_retired_model_and_readyz_reports_it(
     factory = StubFactory("ok")
     with (
         patch("src.main.build_engine", return_value=factory),
-        patch("src.main.VoyageEmbeddings", return_value=MagicMock()),
         patch("src.main.create_redactor", return_value=MagicMock()),
     ):
         async with lifespan(app):

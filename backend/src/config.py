@@ -12,9 +12,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # REPLACE_ME is the placeholder used by .env.example.
 PLACEHOLDER_SECRETS = frozenset({"replace_me", "changeme", "change-me", "placeholder", "xxx"})
 
-# Security floor for the JWT signing secret; not an operator knob.
-JWT_SECRET_MIN_LENGTH = 32
-
 # Hosts where a plain-http LLM endpoint is allowed (local test servers); security floor, not a knob.
 LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -86,12 +83,8 @@ class Settings(BaseSettings):
     llm_model_judge: str = _env("LLM_MODEL_JUDGE", default="claude-haiku-5-5")
     llm_model_fallback: str = _env("LLM_MODEL_FALLBACK", default="claude-sonnet-4-6")
     llm_fallback_enabled: bool = _env("LLM_FALLBACK_ENABLED", default=False)
-    llm_max_iterations: int = _env("LLM_MAX_ITERATIONS", default=3, gt=0)
     # A model retiring within this many days is reported (arch 06 section 6.6).
     model_retire_warn_days: int = _env("MODEL_RETIRE_WARN_DAYS", default=30, ge=0)
-
-    # Embeddings
-    voyage_api_key: SecretStr = _env("VOYAGE_API_KEY")
 
     # Langfuse: host and both keys are required only when enabled
     langfuse_enabled: bool = _env("LANGFUSE_ENABLED", default=False)
@@ -106,31 +99,8 @@ class Settings(BaseSettings):
     # Seconds /readyz serves its last result (also a failing one) before probing again.
     readiness_cache_ttl_s: float = _env("READINESS_CACHE_TTL_S", default=5.0, gt=0)
 
-    # Source connectors: max requests per second to the eCFR versioner API. No vendor limit is
-    # published (docs/spikes/ecfr-api.md), so this is the arch's own conservative figure.
-    ecfr_rate_limit_rps: float = _env("CONNECTOR_RATE_RPS_ECFR", default=1.0, gt=0)
-    # Max requests per second to EUR-Lex CELLAR (SPARQL and REST). No vendor limit is published
-    # and none was hit in the probe (docs/spikes/cellar-api.md), so this is the arch's own
-    # conservative figure.
-    eurlex_rate_limit_rps: float = _env("CONNECTOR_RATE_RPS_EURLEX", default=1.0, gt=0)
-
-    # Max requests per second to the FCA Handbook API. No vendor limit is published
-    # (docs/spikes/fca-handbook-api.md), so this is a conservative figure. The mode, key and the
-    # other FCA knobs belong to the connector (E11-T20), not to app boot.
-    fca_api_rate_limit_rps: float = _env("FCA_API_RATE_LIMIT_RPS", default=1.0, gt=0)
-
-    # BigQuery erasure probe (src/lifecycle/bq_probe.py): the `bq` CLI binary and the seconds one
-    # `bq query` may run before it is killed. The CLI is used, not a client library, because the
-    # stack lists none; a large region or a slow first call may need a longer timeout.
-    bq_bin: str = _env("BQ_BIN", default="bq", min_length=1)
-    bq_timeout_s: float = _env("BQ_TIMEOUT_S", default=120.0, gt=0)
-
     # PII
     pii_mode: str = _env("PII_MODE", default="regex")
-    gcp_project_id: str = _env("GCP_PROJECT_ID", default="")
-
-    # Auth (MVP; E1 replaces it)
-    jwt_secret: SecretStr = _env("JWT_SECRET")
 
     @field_validator("db_host", "db_name", "db_user", mode="after")
     @classmethod
@@ -139,9 +109,7 @@ class Settings(BaseSettings):
             raise ValueError("must not be empty")
         return value
 
-    @field_validator(
-        "db_password", "anthropic_api_key", "voyage_api_key", "jwt_secret", mode="after"
-    )
+    @field_validator("db_password", "anthropic_api_key", mode="after")
     @classmethod
     def _secret_not_blank(cls, value: SecretStr) -> SecretStr:
         secret = value.get_secret_value().strip()
@@ -167,13 +135,6 @@ class Settings(BaseSettings):
             raise ValueError("must not contain credentials (userinfo)")
         if parts.scheme == "http" and host not in LOCAL_HTTP_HOSTS:
             raise ValueError("must use https (http is allowed only for localhost)")
-        return value
-
-    @field_validator("jwt_secret", mode="after")
-    @classmethod
-    def _jwt_secret_long_enough(cls, value: SecretStr) -> SecretStr:
-        if len(value.get_secret_value()) < JWT_SECRET_MIN_LENGTH:
-            raise ValueError(f"must be at least {JWT_SECRET_MIN_LENGTH} characters")
         return value
 
     @model_validator(mode="after")

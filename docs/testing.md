@@ -1,7 +1,9 @@
 # Testing
 
 Test entry points are `make test-unit` and `make test-integration` (see the header of the
-`Makefile`). This page describes the helpers that later epics import from `backend/tests/helpers/`.
+`Makefile`). This page describes the helpers that later epics import from `backend/tests/helpers/`. After E0-T16 the
+backend holds only the E0 foundation (probes, settings, logging, tracing, migrations); the v2 agent,
+retrieval and API tests were removed with the code they covered.
 
 ## HTTP replay (recorded fixtures)
 
@@ -63,6 +65,13 @@ in `n` interleavings against the integration Postgres (`async_engine` fixture).
 - The helper knobs (`RACE_STEP_TIMEOUT_S`, `COMPOSE_WAIT_TIMEOUT_S`, `KAFKA_DOCKER_TIMEOUT_S`) are read
   when a run or call starts. A value that is not a positive number fails with `EnvConfigError`
   naming the variable. All helper variables are listed, commented, in `.env.example`.
+
+## OTLP sink
+
+`OtlpSink` in `tests/helpers/otlp_sink.py` is an in-process OTLP/HTTP receiver on a free port
+(`127.0.0.1`, port chosen by the OS). Use it as a context manager, point `LANGFUSE_HOST` at
+`sink.url`, and read `sink.bodies` (raw export bodies) or decode them with `spans_from_bodies`. The
+tracing tests use it to check what leaves the process: no message or tool content, no personal data.
 
 ## Kafka stopped
 

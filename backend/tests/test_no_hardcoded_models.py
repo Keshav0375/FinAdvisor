@@ -12,11 +12,10 @@ HARD_CODED_MODEL = re.compile(
 def test_no_hard_coded_claude_model_ids_outside_config() -> None:
     """Model ids come from Settings only (ADR-006); src/config.py holds the defaults."""
     offenders: list[str] = []
-    for folder in ("src", "scripts"):
-        for path in (BACKEND_DIR / folder).rglob("*.py"):
-            if folder == "src" and path.name == "config.py":
-                continue
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if HARD_CODED_MODEL.search(line):
-                    offenders.append(f"{path.relative_to(BACKEND_DIR)}:{number}")
+    for path in (BACKEND_DIR / "src").rglob("*.py"):
+        if path.name == "config.py":
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if HARD_CODED_MODEL.search(line):
+                offenders.append(f"{path.relative_to(BACKEND_DIR)}:{number}")
     assert offenders == []

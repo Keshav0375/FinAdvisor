@@ -159,12 +159,14 @@ class TestCli:
 
 
 class TestCliConfigErrors:
-    def test_missing_env_prints_one_line_with_names_and_exits_1(self) -> None:
-        # Real process: a missing required key must not end in a traceback.
+    def test_missing_env_prints_one_line_with_names_and_exits_1(self, tmp_path: Path) -> None:
+        # Real process: a missing required key must not end in a traceback. It runs outside
+        # backend/ so a developer's local backend/.env cannot supply the key.
         env = {key: value for key, value in os.environ.items() if key != "ANTHROPIC_API_KEY"}
+        env["PYTHONPATH"] = str(BACKEND_DIR)
         result = subprocess.run(
             [sys.executable, "-m", "src.model_lifecycle"],
-            cwd=BACKEND_DIR,
+            cwd=tmp_path,
             env=env,
             capture_output=True,
             text=True,
@@ -177,16 +179,15 @@ class TestCliConfigErrors:
     def test_invalid_values_are_named_never_printed(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setenv("JWT_SECRET", "short-secret-value")
+        monkeypatch.setenv("DB_NAME", "   ")
         monkeypatch.setenv("MODEL_RETIRE_WARN_DAYS", "-7")
         assert main(today=TODAY) == 1
         out = capsys.readouterr()
         assert out.out == ""
         assert out.err.count("\n") == 1
         assert out.err.startswith("model-lifecycle: config invalid: ")
-        assert "JWT_SECRET" in out.err
+        assert "DB_NAME" in out.err
         assert "MODEL_RETIRE_WARN_DAYS" in out.err
-        assert "short-secret-value" not in out.err
         assert "-7" not in out.err
 
     def test_cross_field_error_names_the_variables(

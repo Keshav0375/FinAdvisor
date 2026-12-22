@@ -70,3 +70,7 @@ tempCodeRunnerFile.py
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+
+# Local Claude files (never tracked)
+.claude/settings.local.json
+CLAUDE.local.md

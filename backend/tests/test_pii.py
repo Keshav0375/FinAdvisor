@@ -88,14 +88,5 @@ class TestFactory:
     def test_returns_regex_by_default(self) -> None:
         settings = MagicMock()
         settings.pii_mode = "regex"
-        settings.gcp_project_id = ""
         redactor = create_redactor(settings)
         assert isinstance(redactor, RegexRedactor)
-
-    @patch("src.pii.redactor.dlp_v2.DlpServiceClient")
-    def test_returns_dlp_when_configured(self, mock_client_cls: MagicMock) -> None:
-        settings = MagicMock()
-        settings.pii_mode = "dlp"
-        settings.gcp_project_id = "my-project"
-        redactor = create_redactor(settings)
-        assert isinstance(redactor, PIIRedactor)
