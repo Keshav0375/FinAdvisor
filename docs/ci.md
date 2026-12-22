@@ -15,15 +15,12 @@ Making these jobs required checks is a branch-protection setting on GitHub, not 
 | `backend-static` | `poetry check --lock`, `poetry install --with dev` from `backend/poetry.lock`, `ruff check`, `ruff format --check`, `mypy src/`, `python -m src.model_lifecycle` (E0-T4, default env), the ADR-005 gateway policy check in `scripts/` (E0-T6), then `python -m unittest discover -s tests/ci` (the tests of the CI scripts and of this workflow) |
 | `backend-unit` | same install, `pytest -m "not integration"` |
 | `backend-integration` | service containers `pgvector/pgvector:0.8.5-pg16` and `apache/kafka:4.4.0` (health checks, so the job waits for healthy), `postgresql-client-16`, `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh` |
-| `frontend` | Node 20, `npm ci` from `frontend/package-lock.json`, `npm run lint`, `typecheck`, `test`, `build` |
 | `compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
-| `stub-chat-api` | lint, format, unit tests with a coverage floor, image acceptance script for `tools/stub-chat-api` |
-| `terraform-edge` | `terraform fmt`, `validate`, `test` (mocked provider) and the no-NAT policy check for `terraform/edge` |
 | `pip-audit` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
 | `gitleaks` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
-| `trivy` | `trivy fs` (lockfiles, Dockerfiles, Terraform), then `trivy image` of the backend `runtime` target and the frontend dev image, all with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
+| `trivy` | `trivy fs` (lockfiles, Dockerfiles), then `trivy image` of the backend `runtime` target, both with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
 
-Tool versions (Python 3.12, Poetry 2.1.2, Node 20, and the pinned pip-audit, poetry-plugin-export,
+Tool versions (Python 3.12, Poetry 2.1.2, and the pinned pip-audit, poetry-plugin-export,
 gitleaks and trivy) live in the workflow-level `env`. The gitleaks and trivy binaries are downloaded
 from the vendor release and checked against a SHA-256 in the same block; to bump one, change the
 version and the checksum together. Out of scope here: deploy and WIF (E10), the eval gate (E7), SBOM
@@ -36,11 +33,10 @@ Any finding fails the job. Exceptions are written down with a reason and an expi
 - `.gitleaks.toml` extends the default rules and allowlists one test fixture (the probe marker in `backend/tests/test_probes.py`) by its exact value and path.
   There is no `.gitleaksignore`.
 - `.trivyignore`: every entry sits under a comment with the reason and carries `exp:YYYY-MM-DD`; after
-  that date the entry stops working and the job fails again. Today: the legacy GCP Terraform in
-  `terraform/*.tf` and the `tar` bundled in npm of the frontend image.
+  that date the entry stops working and the job fails again. Today the file has no entries
+  (E0-T16 removed the GCP Terraform and the frontend image they covered).
 - pip-audit: the `--ignore-vuln` ids in the `pip-audit` job have a comment with reason and expiry.
-- Base images stay pinned by digest. A digest bump is the fix for an image finding; the frontend image
-  also upgrades Debian packages and npm at build time because `node:20-slim` gets no more rebuilds.
+- Base images stay pinned by digest. A digest bump is the fix for an image finding.
 
 Run them locally with the same commands as the jobs (`gitleaks`, `trivy` and `pip-audit` at the versions
 in the workflow `env`):
@@ -49,7 +45,6 @@ in the workflow `env`):
 gitleaks git --log-opts=HEAD --config .gitleaks.toml
 trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed .
 docker build --target runtime -t finadvisor-api:scan backend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-api:scan
-docker build -t finadvisor-frontend:scan frontend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-frontend:scan
 (cd backend && poetry export --with dev --without-hashes -o /tmp/req.txt && pip-audit -r /tmp/req.txt --strict)
 ```
 
@@ -91,9 +86,6 @@ the run link in the table below, then delete the branch. Nothing is merged.
 | mypy | change a return annotation to a wrong type | `backend-static` red at Type check |
 | unit test | add a test that asserts `False` | `backend-unit` red |
 | integration test | add an `integration` test that asserts `False` | `backend-integration` red |
-| eslint | add an unused variable under `frontend/src` | `frontend` red at Lint |
-| TypeScript | assign a string to a number | `frontend` red at Type check |
-| vitest | add a failing test | `frontend` red at Test |
 | retired model id | add `LLM_MODEL_ANSWER: claude-sonnet-4-20250514` to the `backend-static` job `env` | `backend-static` red at the model-id step; green with the default |
 | PG major | change the postgres service image to `pgvector/pgvector:0.8.5-pg18` | `backend-integration` red at `check_pg_major.sh`; green on `-pg16` |
 
@@ -108,9 +100,6 @@ The green run with the defaults is in [PR gate time](#pr-gate-time).
 | mypy | [50674192226](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674192226) | `backend-static` red at Type check |
 | unit test | [50674201138](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674201138) | `backend-unit` red at Unit tests |
 | integration test | [50674205434](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674205434) | `backend-integration` red at Integration tests; `backend-unit` also red, because `tests/test_service_gate.py` pins the number of integration tests |
-| eslint | [50674210200](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674210200) | `frontend` red at Lint |
-| TypeScript | [50674215122](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674215122) | `frontend` red at Type check |
-| vitest | [50674219715](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674219715) | `frontend` red at Test |
 | retired model id | [50674226228](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674226228) | `backend-static` red at the model-id step |
 | PG major (pg18) | [50674232141](https://github.com/Keshav0375/FinAdvisor/actions/runs/50674232141) | `backend-integration` red at `check_pg_major.sh`; `backend-static` also red, because `tests/ci` compares the image with `docker-compose.yml` |
 

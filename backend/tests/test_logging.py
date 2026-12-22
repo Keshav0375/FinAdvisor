@@ -6,17 +6,9 @@ import pytest
 import structlog
 from httpx import ASGITransport, AsyncClient
 
-from src.dependencies import get_redactor
-from src.errors import (
-    AuthorizationError,
-    EvalThresholdError,
-    FinAdvisorError,
-    RetrievalError,
-    ToolExecutionError,
-)
+from src.errors import AuthorizationError, FinAdvisorError
 from src.main import app
 from src.observability.logging import configure_logging
-from src.pii.fallback import RegexRedactor
 
 
 def test_configure_logging_json() -> None:
@@ -61,9 +53,6 @@ def test_contextvars_binding(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_error_hierarchy() -> None:
     assert issubclass(AuthorizationError, FinAdvisorError)
-    assert issubclass(RetrievalError, FinAdvisorError)
-    assert issubclass(ToolExecutionError, FinAdvisorError)
-    assert issubclass(EvalThresholdError, FinAdvisorError)
     assert issubclass(FinAdvisorError, Exception)
 
 
@@ -80,9 +69,6 @@ async def test_authorization_error_returns_403() -> None:
 
     app.include_router(test_router, prefix="/api")
 
-    mock_redactor = RegexRedactor()
-    app.dependency_overrides[get_redactor] = lambda: mock_redactor
-
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -96,49 +82,24 @@ async def test_authorization_error_returns_403() -> None:
 
 
 @pytest.mark.asyncio
-async def test_retrieval_error_returns_502() -> None:
+async def test_unmapped_finadvisor_error_returns_500() -> None:
     from fastapi import APIRouter
+
+    class _UnmappedError(FinAdvisorError): ...
 
     test_router = APIRouter()
 
-    @test_router.get("/test-retrieval-error")
-    async def trigger_retrieval_error() -> None:
-        raise RetrievalError("Vector store unreachable")
+    @test_router.get("/test-unmapped-error")
+    async def trigger_unmapped_error() -> None:
+        raise _UnmappedError("Not in the status map")
 
     app.include_router(test_router, prefix="/api")
 
-    try:
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.get("/api/test-retrieval-error")
-        assert resp.status_code == 502
-        data = resp.json()
-        assert data["error"] == "RetrievalError"
-    finally:
-        app.dependency_overrides.clear()
-
-
-@pytest.mark.asyncio
-async def test_tool_execution_error_returns_500() -> None:
-    from fastapi import APIRouter
-
-    test_router = APIRouter()
-
-    @test_router.get("/test-tool-error")
-    async def trigger_tool_error() -> None:
-        raise ToolExecutionError("Tool failed")
-
-    app.include_router(test_router, prefix="/api")
-
-    try:
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.get("/api/test-tool-error")
-        assert resp.status_code == 500
-        data = resp.json()
-        assert data["error"] == "ToolExecutionError"
-    finally:
-        app.dependency_overrides.clear()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/api/test-unmapped-error")
+    assert resp.status_code == 500
+    assert resp.json()["error"] == "_UnmappedError"
 
 
 @pytest.mark.asyncio
@@ -168,32 +129,17 @@ async def test_unhandled_error_returns_500_generic() -> None:
 
 @pytest.mark.asyncio
 async def test_request_context_middleware_sets_request_id() -> None:
-    mock_redactor = RegexRedactor()
-    app.dependency_overrides[get_redactor] = lambda: mock_redactor
-
-    try:
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.get(
-                "/api/health",
-                headers={"X-Request-Id": "custom-req-id"},
-            )
-        assert resp.headers.get("X-Request-Id") == "custom-req-id"
-    finally:
-        app.dependency_overrides.clear()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/healthz", headers={"X-Request-Id": "custom-req-id"})
+    assert resp.headers.get("X-Request-Id") == "custom-req-id"
 
 
 @pytest.mark.asyncio
 async def test_request_context_middleware_generates_request_id() -> None:
-    mock_redactor = RegexRedactor()
-    app.dependency_overrides[get_redactor] = lambda: mock_redactor
-
-    try:
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.get("/api/health")
-        request_id = resp.headers.get("X-Request-Id")
-        assert request_id is not None
-        assert len(request_id) > 0
-    finally:
-        app.dependency_overrides.clear()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/healthz")
+    request_id = resp.headers.get("X-Request-Id")
+    assert request_id is not None
+    assert len(request_id) > 0

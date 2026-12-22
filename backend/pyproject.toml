@@ -33,9 +33,6 @@ pytest-cov = "7.1.0"
 confluent-kafka = "2.16.1"
 respx = "0.23.1"
 
-[tool.poetry.scripts]
-finadvisor = "src.cli:main"
-
 [build-system]
 requires = ["poetry-core==2.1.2"]
 build-backend = "poetry.core.masonry.api"
@@ -65,5 +62,5 @@ testpaths = ["tests"]
 markers = [
     "unit: needs no running service (the default for tests without a marker)",
     "integration: needs running services (Postgres, Kafka); REQUIRE_SERVICES=1 makes a missing one fail",
-    "live: calls a real external API (Voyage, Anthropic); runs only when LIVE_API_TESTS=1",
+    "live: calls a real external API (Anthropic); runs only when LIVE_API_TESTS=1",
 ]

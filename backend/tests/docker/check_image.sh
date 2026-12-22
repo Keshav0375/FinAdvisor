@@ -125,8 +125,7 @@ docker exec "$PG_CONTAINER" psql -U postgres -c 'CREATE DATABASE finadvisor_chec
 pg_port="$(docker port "$PG_CONTAINER" 5432/tcp | head -n 1 | sed 's/.*://')"
 migrate_env=(-e DB_HOST=host.docker.internal -e "DB_PORT=$pg_port" -e DB_NAME=finadvisor_check
   -e DB_USER=postgres -e DB_PASSWORD=check-pass -e DB_POOL_SIZE=5 -e DB_STATEMENT_TIMEOUT_MS=30000
-  -e ANTHROPIC_API_KEY=check-anthropic-key -e VOYAGE_API_KEY=check-voyage-key
-  -e JWT_SECRET=check-jwt-secret-0123456789-abcdefghij)
+  -e ANTHROPIC_API_KEY=check-anthropic-key)
 for attempt in 1 2; do
   if ! out="$(docker run --rm --add-host host.docker.internal:host-gateway "${migrate_env[@]}" \
     "$RUNTIME_TAG" jobs migrate 2>&1)"; then

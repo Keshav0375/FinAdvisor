@@ -49,7 +49,6 @@ RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder-dev /opt/venv /opt/venv
 COPY --chown=app:app pyproject.toml ./
 COPY --chown=app:app src ./src
-COPY --chown=app:app scripts ./scripts
 COPY --chown=app:app alembic.ini ./
 COPY --chown=app:app migrations ./migrations
 COPY --chown=app:app tests ./tests
@@ -67,7 +66,6 @@ RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=app:app pyproject.toml ./
 COPY --chown=app:app src ./src
-COPY --chown=app:app scripts ./scripts
 COPY --chown=app:app db ./db
 COPY --chown=app:app alembic.ini ./
 COPY --chown=app:app migrations ./migrations

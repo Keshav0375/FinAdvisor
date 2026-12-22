@@ -12,10 +12,9 @@ CUSTOM_BASE_URL = "https://egress.test.invalid"
 
 async def _enter_lifespan() -> FastAPI:
     app = FastAPI()
-    # DB engine, Voyage and the redactor are not under test here; no network is touched.
+    # DB engine and the redactor are not under test here; no network is touched.
     with (
         patch("src.main.build_engine", return_value=MagicMock()),
-        patch("src.main.VoyageEmbeddings", return_value=MagicMock()),
         patch("src.main.create_redactor", return_value=MagicMock()),
     ):
         async with lifespan(app):

@@ -1,33 +1,3 @@
-# Trivy exceptions (E0-T14). Every entry has a reason above it and an expiry date: after the date the
+# Trivy exceptions. Every entry has a reason above it and an expiry date: after the date the
 # entry is ignored and the job fails again, so the exception has to be renewed or removed.
-
-# Legacy GCP Terraform in terraform/*.tf (v2). ADR-052 replaces it with the AWS stack (E10); the public
-# Cloud SQL address is not deployed from this branch.
-AVD-GCP-0015 exp:2027-03-20
-AVD-GCP-0017 exp:2027-03-20
-
-# tar 7.5.22 bundled inside npm 11.21.3 in the frontend dev image (/usr/local/lib/node_modules/npm).
-# No npm release for Node 20 ships tar 7.5.24 yet; npm only unpacks lockfile-pinned, integrity-checked
-# packages in that image, never an archive from an untrusted source. Remove when npm bundles tar >= 7.5.24.
-CVE-2026-140118 exp:2027-03-20
-CVE-2026-140119 exp:2027-03-20
-CVE-2026-140229 exp:2027-03-20
-CVE-2026-140230 exp:2027-03-20
-CVE-2026-140231 exp:2027-03-20
-CVE-2026-140234 exp:2027-03-20
-CVE-2026-140235 exp:2027-03-20
-CVE-2026-140236 exp:2027-03-20
-CVE-2026-140238 exp:2027-03-20
-CVE-2026-140239 exp:2027-03-20
-CVE-2026-140240 exp:2027-03-20
-CVE-2026-140241 exp:2027-03-20
-CVE-2026-140242 exp:2027-03-20
-CVE-2026-140244 exp:2027-03-20
-CVE-2026-140245 exp:2027-03-20
-CVE-2026-140246 exp:2027-03-20
-CVE-2026-140247 exp:2027-03-20
-CVE-2026-140248 exp:2027-03-20
-CVE-2026-140249 exp:2027-03-20
-CVE-2026-140250 exp:2027-03-20
-CVE-2026-140251 exp:2027-03-20
-CVE-2026-140252 exp:2027-03-20
+# E0-T16 removed the v2 Terraform and the frontend image; no exception is left.

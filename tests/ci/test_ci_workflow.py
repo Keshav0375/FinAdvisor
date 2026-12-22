@@ -20,10 +20,7 @@ JOBS = (
     "backend-static",
     "backend-unit",
     "backend-integration",
-    "frontend",
     "compose",
-    "stub-chat-api",
-    "terraform-edge",
     "pip-audit",
     "gitleaks",
     "trivy",
@@ -72,8 +69,7 @@ class WorkflowPolicyTest(unittest.TestCase):
             block = job_block(name)
             self.assertIn("poetry check --lock", block, name)
             self.assertIn("poetry install --with dev --no-interaction", block, name)
-        self.assertIn("npm ci", job_block("frontend"))
-        self.assertNotRegex(job_block("frontend"), r"npm (install|i)\b")
+        self.assertNotRegex(CI, r"npm (ci|install|i)\b")
 
     def test_no_dev_extra_anywhere_under_github(self) -> None:
         for path in (ROOT / ".github").rglob("*"):
@@ -153,24 +149,21 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertIn("git --log-opts=HEAD --config .gitleaks.toml", block)
         self.assertNotIn("--exit-code 0", block)
         block = job_block("trivy")
-        self.assertEqual(block.count("--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed"), 3)
-        for needle in (" fs ", "--target runtime", "docker build -t finadvisor-frontend"):
+        self.assertEqual(block.count("--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed"), 2)
+        for needle in (" fs ", "--target runtime"):
             self.assertIn(needle, block)
 
     def test_gitleaks_config_extends_the_defaults(self) -> None:
         self.assertRegex((ROOT / ".gitleaks.toml").read_text(), r"(?m)^\[extend\]\nuseDefault = true$")
 
     def test_trivy_ignore_entries_have_an_expiry_and_a_reason(self) -> None:
-        entries = 0
         for block in (ROOT / ".trivyignore").read_text().split("\n\n"):
             lines = [line for line in block.splitlines() if line]
             found = [line for line in lines if not line.startswith("#")]
-            entries += len(found)
             if found:
                 self.assertTrue(lines[0].startswith("#"), f"entry without a reason: {found[0]}")
             for line in found:
                 self.assertRegex(line, r"^[A-Z][A-Za-z0-9-]+ exp:20\d\d-\d\d-\d\d$", line)
-        self.assertGreater(entries, 0)
 
     def test_compose_teardown_names_the_compose_file(self) -> None:
         block = job_block("compose")

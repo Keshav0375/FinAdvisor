@@ -1,4 +1,4 @@
-# Local stack: postgres, kafka, migrate (one-shot), api, frontend. `docker compose up -d --wait`
+# Local stack: postgres, kafka, migrate (one-shot), api. `docker compose up -d --wait`
 # brings it up healthy. Host ports bind to 127.0.0.1 and are overridable (see .env.example), so
 # two projects (`-p`) run side by side. Required secrets have no default (G-25).
 
@@ -14,8 +14,6 @@ x-backend-env: &backend-env
   - DB_POOL_SIZE=${DB_POOL_SIZE:?set DB_POOL_SIZE in .env}
   - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:?set DB_STATEMENT_TIMEOUT_MS in .env}
   - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env}
-  - VOYAGE_API_KEY=${VOYAGE_API_KEY:?set VOYAGE_API_KEY in .env}
-  - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET in .env}
   - ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL:-https://api.anthropic.com}
   # Optional Settings keys: passed through only when set, so config.py keeps the defaults.
   - ENV_PROFILE
@@ -25,7 +23,6 @@ x-backend-env: &backend-env
   - LLM_MODEL_JUDGE
   - LLM_MODEL_FALLBACK
   - LLM_FALLBACK_ENABLED
-  - LLM_MAX_ITERATIONS
   - MODEL_RETIRE_WARN_DAYS
   - LANGFUSE_ENABLED
   - LANGFUSE_HOST
@@ -34,7 +31,6 @@ x-backend-env: &backend-env
   - READINESS_TIMEOUT_S
   - READINESS_CACHE_TTL_S
   - PII_MODE
-  - GCP_PROJECT_ID
 
 services:
   postgres:
@@ -115,29 +111,6 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
-
-  frontend:
-    build: ./frontend
-    ports:
-      - "127.0.0.1:${FRONTEND_HOST_PORT:-3000}:3000"
-    environment:
-      # Vite dev-server proxy target for /v1 and /api (read by vite.config.ts inside the
-      # container, so it names the compose service, not a host port).
-      VITE_DEV_PROXY_TARGET: ${VITE_DEV_PROXY_TARGET:-http://api:8000}
-    depends_on:
-      api:
-        condition: service_healthy
-    healthcheck:
-      # node:20-slim has no curl; Node 20 has a global fetch.
-      test:
-        - CMD
-        - node
-        - -e
-        - "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
-      interval: 10s
-      timeout: 30s
-      retries: 10
-      start_period: 60s
 
 volumes:
   pgdata:

@@ -12,18 +12,15 @@ from fastapi.responses import JSONResponse
 
 from src.config import Settings
 from src.db.session import build_engine
-from src.errors import AuthorizationError, FinAdvisorError, RetrievalError, ToolExecutionError
+from src.errors import AuthorizationError, FinAdvisorError
 from src.observability.logging import RequestContextMiddleware, configure_logging
 from src.observability.tracing import init_tracing
 from src.pii import create_redactor
-from src.retrieval.embeddings import VoyageEmbeddings
 
 log = structlog.get_logger()
 
 _ERROR_STATUS_MAP: dict[type[FinAdvisorError], int] = {
     AuthorizationError: 403,
-    RetrievalError: 502,
-    ToolExecutionError: 500,
 }
 
 
@@ -42,9 +39,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         database=settings.db_name,
         pool_size=settings.db_pool_size,
     )
-
-    app.state.embeddings = VoyageEmbeddings(api_key=settings.voyage_api_key.get_secret_value())
-    log.info("embeddings_initialized", model="voyage-3")
 
     app.state.redactor = create_redactor(settings)
     log.info("pii_redactor_initialized", mode=settings.pii_mode)
@@ -75,10 +69,8 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     from src.api.probes import router as probes_router
-    from src.api.router import api_router
 
     app.include_router(probes_router)
-    app.include_router(api_router, prefix="/api")
 
     return app
 

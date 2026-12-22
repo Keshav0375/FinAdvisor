@@ -37,12 +37,10 @@ compose() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
 # Throwaway, non-secret values built from the committed example.
 sed -e "s/^DB_USER=.*/DB_USER=${CHECK_DB_USER}/" \
     -e 's/^DB_PASSWORD=.*/DB_PASSWORD=check-unused-db-pass/' \
-    -e 's/^JWT_SECRET=.*/JWT_SECRET=check-unused-jwt-secret-0123456789-abcdefghij/' \
     -e 's/=REPLACE_ME/=check-unused-value/' \
     -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=35432/' \
     -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=39092/' \
     -e 's/^API_HOST_PORT=.*/API_HOST_PORT=38000/' \
-    -e 's/^FRONTEND_HOST_PORT=.*/FRONTEND_HOST_PORT=33000/' \
     .env.example > "$ENV_FILE"
 
 # AC3: DB_PASSWORD unset fails with the message, no secret default.
@@ -77,7 +75,7 @@ text = sys.stdin.read().strip()
 rows = json.loads(text) if text.startswith("[") else [json.loads(l) for l in text.splitlines() if l]
 by = {r["Service"]: r for r in rows}
 errors = []
-for svc in ("postgres", "kafka", "api", "frontend"):
+for svc in ("postgres", "kafka", "api"):
     r = by.get(svc, {})
     if r.get("State") != "running" or r.get("Health") != "healthy":
         errors.append("%s: State=%s Health=%s" % (svc, r.get("State"), r.get("Health")))
@@ -91,7 +89,7 @@ if errors:
 
 # AC2: stray listeners on the default host ports. The stack must come up on the configured
 # *_HOST_PORT values instead and leave the strays untouched.
-for port in 5432 8000 3000 9092; do
+for port in 5432 8000 9092; do
   python3 -m http.server "$port" --bind 127.0.0.1 --directory "$WORK" >/dev/null 2>&1 &
   STRAY_PIDS+=("$!")
   up=0
@@ -101,13 +99,13 @@ for port in 5432 8000 3000 9092; do
   done
   [ "$up" = "1" ] || fail "could not open a stray listener on $port (port already in use?)"
 done
-echo "ok: stray listeners on 5432, 8000, 3000, 9092"
+echo "ok: stray listeners on 5432, 8000, 9092"
 
 # AC1, AC5: everything healthy, migrate exited 0, schema at 0001, probes answer.
 compose up -d --wait --wait-timeout "$WAIT_TIMEOUT_S" || fail "up --wait failed with stray listeners"
 states="$(compose ps -a --format json)"
 printf '%s\n' "$states" | check_states || fail "service states wrong: $(printf '%s\n' "$states" | check_states 2>&1 || true)"
-echo "ok: postgres, kafka, api, frontend healthy; migrate exited 0 (stack up beside stray listeners)"
+echo "ok: postgres, kafka, api healthy; migrate exited 0 (stack up beside stray listeners)"
 for pid in "${STRAY_PIDS[@]}"; do kill -0 "$pid" 2>/dev/null || fail "stray listener $pid died"; done
 echo "ok: stray listeners untouched"
 
@@ -122,7 +120,6 @@ echo "ok: alembic 0001, /healthz and /readyz 200"
 sed -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=45432/' \
     -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=49092/' \
     -e 's/^API_HOST_PORT=.*/API_HOST_PORT=48000/' \
-    -e 's/^FRONTEND_HOST_PORT=.*/FRONTEND_HOST_PORT=43000/' \
     "$ENV_FILE" > "$WORK/other.env"
 docker compose -p "${PROJECT}-other" --env-file "$WORK/other.env" up -d --wait \
   --wait-timeout "$WAIT_TIMEOUT_S" || fail "second project failed to start"
