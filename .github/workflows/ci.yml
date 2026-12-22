@@ -121,7 +121,7 @@ jobs:
   backend-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Throwaway pgvector and single-node Kafka (same tags as docker-compose.yml and Cloud SQL, see
+    # Throwaway pgvector and single-node Kafka (same tags as docker-compose.yml, see
     # ci/pg_major). The database password is built from the run id: a service block cannot read the
     # job env, so the same expression stands in the service env and in the job env below
     # (tests/ci/test_ci_workflow.py checks that they match).

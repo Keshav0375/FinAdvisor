@@ -397,6 +397,11 @@ def test_init_tracing_passes_spike_parameter_names(monkeypatch: pytest.MonkeyPat
 def test_turn_completes_without_a_tracer() -> None:
     _turn(None)
 
+    with open_span(None, "answer_turn") as root:
+        assert isinstance(root, Span)
+        with root.child("llm_0", as_type="generation") as child:
+            assert isinstance(child, Span)
+
 
 async def test_lifespan_boots_without_langfuse_keys() -> None:
     from fastapi import FastAPI

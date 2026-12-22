@@ -52,6 +52,9 @@ class WorkflowPolicyTest(unittest.TestCase):
         for name in JOBS:
             job_block(name)
 
+    def test_removed_v2_jobs_stay_out(self) -> None:
+        self.assertNotRegex(CI, r"(?m)^  (frontend|stub-chat-api|terraform-edge):")
+
     def test_every_job_has_a_timeout(self) -> None:
         for name in JOBS:
             self.assertIn("timeout-minutes:", job_block(name), name)

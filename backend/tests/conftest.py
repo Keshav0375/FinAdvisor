@@ -5,19 +5,17 @@ import functools
 import os
 import subprocess
 import sys
-from collections.abc import AsyncGenerator, Generator, Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import asyncpg
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.config import Settings
-from src.main import app
 
 # Dummy, non-secret-looking values for every required Settings key. Real values never live in code.
 TEST_ENV: dict[str, str] = {
@@ -208,23 +206,3 @@ async def async_engine(integration_schema: URL):  # type: ignore[no-untyped-def]
     engine = create_async_engine(integration_schema)
     yield engine
     await engine.dispose()
-
-
-@pytest.fixture
-async def db_session(async_engine) -> AsyncGenerator[AsyncSession, None]:  # type: ignore[no-untyped-def]
-    session_factory = async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
-    async with session_factory() as session:
-        yield session
-
-
-@pytest.fixture
-async def test_client() -> AsyncGenerator[AsyncClient, None]:
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        yield client
-
-
-@pytest.fixture
-def override_dependencies():  # type: ignore[no-untyped-def]
-    yield app.dependency_overrides
-    app.dependency_overrides.clear()
