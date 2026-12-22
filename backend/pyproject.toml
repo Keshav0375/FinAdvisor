@@ -13,7 +13,6 @@ asyncpg = ">=0.29.0"
 alembic = "1.20.1"
 pydantic-settings = ">=2.0.0"
 anthropic = ">=0.40.0"
-voyageai = ">=0.3.0"
 langfuse = "5.1.0"
 structlog = ">=24.0.0"
 sse-starlette = ">=2.0.0"
@@ -47,7 +46,6 @@ disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = [
-    "voyageai.*",
     "langfuse.*",
     "google.cloud.*",
     "jose.*",
