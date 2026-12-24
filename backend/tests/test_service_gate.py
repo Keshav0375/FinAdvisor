@@ -40,6 +40,7 @@ ADDED_INTEGRATION = {
     "integration/test_kafka_reachable.py": 1,
     "helpers/test_race_harness.py": 1,
     "integration/test_v3_schema.py": 6,
+    "integration/test_answer_cache.py": 13,
     "integration/test_leak_matrix.py": 29,
     "integration/test_rls_roles.py": 23,
     "integration/test_principal.py": 6,
