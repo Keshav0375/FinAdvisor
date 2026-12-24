@@ -25,7 +25,7 @@ from tests.helpers.cognito import FakeJwks, claims, make_key, sign
 from tests.integration.rls_support import World, password, session
 from tests.test_migrations import _admin_url
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("postgres_available")]
 
 KEY = make_key("kid-1")
 SUB = "shared-sub"
