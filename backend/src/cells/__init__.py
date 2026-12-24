@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
@@ -32,6 +32,6 @@ def load_directory(folder: Path | None = None) -> dict[str, Any]:
             raise DirectoryInvalid("the cell directory key is not an Ed25519 public key")
         key.verify(signature, data)
         cells: dict[str, Any] = json.loads(data)
-    except (OSError, ValueError, InvalidSignature) as exc:
+    except (OSError, ValueError, InvalidSignature, UnsupportedAlgorithm) as exc:
         raise DirectoryInvalid(f"cell directory not verified: {type(exc).__name__}") from exc
     return cells

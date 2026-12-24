@@ -11,7 +11,6 @@ import httpx
 import pytest
 from fastapi import Depends, FastAPI
 
-from scripts.sign_cell_directory import sign
 from src import cells
 from src.auth.principal import Principal, build_auth, get_principal
 from src.config import Settings
@@ -20,6 +19,7 @@ from src.main import create_app, lifespan
 from tests.helpers import cognito
 from tests.helpers.cognito import FakeJwks, claims, make_key
 from tests.helpers.cognito import sign as sign_token
+from tests.spikes import IN_CHECKOUT
 
 FILES = ("directory.json", "directory.pub", "directory.sig")
 
@@ -48,13 +48,15 @@ async def test_signature_checked(
         assert "use1-a" in cells.load_directory()
         await _start()
         return
-    content = bytearray((tmp_path / tampered).read_bytes())
-    # A byte that keeps the file readable: the signature, not the parser, has to notice it.
-    index = content.index(b"east") if tampered == "directory.json" else len(content) // 2
-    content[index] = ord("B") if content[index] == ord("A") else ord("A")
-    (tmp_path / tampered).write_bytes(bytes(content))
-    with pytest.raises(DirectoryInvalid):
-        await _start()
+    original = (tmp_path / tampered).read_bytes()
+    # The newline after the PEM END line is outside the key block, so no reader checks that byte.
+    covered = len(original) - (tampered == "directory.pub")
+    for index in range(covered):
+        content = bytearray(original)
+        content[index] = ord("B") if content[index] == ord("A") else ord("A")
+        (tmp_path / tampered).write_bytes(bytes(content))
+        with pytest.raises(DirectoryInvalid):
+            await _start()
 
 
 def test_missing_file_is_invalid(tmp_path: Path) -> None:
@@ -62,7 +64,10 @@ def test_missing_file_is_invalid(tmp_path: Path) -> None:
         cells.load_directory(tmp_path)
 
 
+@pytest.mark.skipif(not IN_CHECKOUT, reason="needs the repo checkout (scripts/)")
 def test_sign_script_writes_the_public_key_and_signature_only(tmp_path: Path) -> None:
+    from scripts.sign_cell_directory import sign
+
     (tmp_path / "directory.json").write_text('{"use1-b": {}}\n')
     sign(tmp_path)
     assert sorted(path.name for path in tmp_path.iterdir()) == list(FILES)

@@ -82,12 +82,12 @@ class Settings(BaseSettings):
     db_statement_timeout_ms: int = _env("DB_STATEMENT_TIMEOUT_MS", gt=0)
     db_connect_timeout_s: float = _env("DB_CONNECT_TIMEOUT_S", default=10.0, gt=0)
 
+    # HTTP server (the `api` entrypoint); PORT is the Cloud Run convention
+    port: int = _env("PORT", default=8000, gt=0, le=65535)
+
     # The cell this process runs in (ADR-049). It must be in src/cells/directory.json, and only
     # tenants homed here are served (others get 421).
     home_cell: str = _env("HOME_CELL", default=DEFAULT_HOME_CELL, pattern=rf"^{CELL_ID_PATTERN}$")
-
-    # HTTP server (the `api` entrypoint); PORT is the Cloud Run convention
-    port: int = _env("PORT", default=8000, gt=0, le=65535)
 
     # LLM (model ids are checked against LIFECYCLE_TABLE above by src/model_lifecycle.py)
     anthropic_api_key: SecretStr = _env("ANTHROPIC_API_KEY")
