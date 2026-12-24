@@ -111,6 +111,9 @@ class Settings(BaseSettings):
     # Retrieval confidence gate (arch 12 §12.11). RERANK_MODEL must be the model the committed
     # thresholds were fitted with; unset GATE_* keep the values of retrieval/gate_thresholds.json.
     rerank_model: str = _env("RERANK_MODEL", default="rerank-3-lite")
+    # One try; the limit covers the whole call (arch 12.2 stage 7).
+    rerank_timeout_ms: int = _env("RERANK_TIMEOUT_MS", default=700, gt=0, le=60000)
+    rerank_top_n: int = _env("RERANK_TOP_N", default=6, ge=1, le=100)
     gate_score_min: float | None = _env("GATE_SCORE_MIN", default=None, ge=0, le=1)
     gate_gap_min: float | None = _env("GATE_GAP_MIN", default=None, ge=0, le=1)
 

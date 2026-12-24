@@ -1,0 +1,15 @@
+{
+  "note": "HAND-MADE stand-in, not a recording: no real Voyage key exists. The shape follows the Voyage /rerank reply; the scores are invented.",
+  "version": 1,
+  "interactions": [
+    {
+      "request": {"method": "POST", "url": "https://api.voyageai.com/v1/rerank"},
+      "response": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "body": "{\"object\":\"list\",\"data\":[{\"index\":2,\"relevance_score\":0.91},{\"index\":0,\"relevance_score\":0.55},{\"index\":1,\"relevance_score\":0.12}],\"model\":\"rerank-3-lite\",\"usage\":{\"total_tokens\":42}}",
+        "body_encoding": "utf-8"
+      }
+    }
+  ]
+}
