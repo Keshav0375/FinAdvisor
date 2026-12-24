@@ -112,6 +112,26 @@ class Settings(BaseSettings):
     principal_cache_ttl_s: float = _env("PRINCIPAL_CACHE_TTL_S", default=60.0, ge=0)
     principal_cache_max_entries: int = _env("PRINCIPAL_CACHE_MAX_ENTRIES", default=1024, gt=0)
 
+    # Voyage embeddings (arch 11.2, 12.6). The key is optional, so boot works without it; an embed
+    # that needs a live call then raises EmbedUnavailable.
+    voyage_api_key: SecretStr | None = _env("VOYAGE_API_KEY", default=None)
+    voyage_base_url: str = _env("VOYAGE_BASE_URL", default="https://api.voyageai.com/v1")
+    # Calls per request in total (429, 5xx, transport errors); backoff doubles, with jitter.
+    voyage_max_attempts: int = _env("VOYAGE_MAX_ATTEMPTS", default=3, ge=1, le=10)
+    voyage_backoff_ms: int = _env("VOYAGE_BACKOFF_MS", default=100, ge=0)
+    embed_model: str = _env("EMBED_MODEL", default="voyage-4")
+    embed_dim: int = _env("EMBED_DIM", default=1024, gt=0)
+    embed_batch_size: int = _env("EMBED_BATCH_SIZE", default=64, ge=1, le=1000)
+    # Both ASSUMPTIONS, not measured (spike S-V1): the query limit covers the whole call with its
+    # retries (arch 12.2 stage 5, p95); the document limit covers one batch with its retries.
+    embed_query_timeout_ms: int = _env("EMBED_QUERY_TIMEOUT_MS", default=350, gt=0)
+    embed_document_timeout_s: float = _env("EMBED_DOCUMENT_TIMEOUT_S", default=30.0, gt=0)
+
+    # S3 persist bucket (embedding cache, prefix embeddings/)
+    persist_bucket: str | None = _env("PERSIST_BUCKET", default=None)
+    s3_timeout_s: float = _env("S3_TIMEOUT_S", default=5.0, gt=0)
+    s3_max_attempts: int = _env("S3_MAX_ATTEMPTS", default=2, ge=1, le=10)
+
     # Langfuse: host and both keys are required only when enabled
     langfuse_enabled: bool = _env("LANGFUSE_ENABLED", default=False)
     langfuse_host: str | None = _env("LANGFUSE_HOST", default=None)
@@ -166,10 +186,27 @@ class Settings(BaseSettings):
             raise ValueError("is still a placeholder; set a real value")
         return value
 
-    @field_validator("anthropic_base_url", "cognito_jwks_url", mode="after")
+    @field_validator("voyage_api_key", "persist_bucket", mode="before")
+    @classmethod
+    def _unfilled_is_unset(cls, value: object) -> object:
+        # Optional keys: a blank or placeholder line (as in .env.example) must not stop boot.
+        if isinstance(value, str) and value.strip().lower() in PLACEHOLDER_SECRETS | {""}:
+            return None
+        return value
+
+    @field_validator("voyage_api_key", mode="after")
+    @classmethod
+    def _header_safe(cls, value: SecretStr | None) -> SecretStr | None:
+        # An HTTP client's header errors can quote the value, so refuse what would raise them.
+        secret = value.get_secret_value().strip() if value else ""
+        if not (secret.isascii() and secret.isprintable()):
+            raise ValueError("must be printable ASCII")
+        return value
+
+    @field_validator("anthropic_base_url", "voyage_base_url", "cognito_jwks_url", mode="after")
     @classmethod
     def _url_safe(cls, value: str | None) -> str | None:
-        # The API key is sent to one URL and the token signing keys come from the other, so both
+        # API keys are sent to some URLs and the token signing keys come from another, so all
         # must be https (http only for local servers) and must not carry credentials. Messages
         # never echo the value.
         if value is None:

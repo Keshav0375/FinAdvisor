@@ -38,6 +38,8 @@ FORMER_REQUIRES_DB = {
 # the principal tests (E1-T4).
 ADDED_INTEGRATION = {
     "integration/test_kafka_reachable.py": 1,
+    # S3 embedding cache on moto (E1-T5).
+    "integration/test_embedding_cache_s3.py": 3,
     "helpers/test_race_harness.py": 1,
     "integration/test_v3_schema.py": 6,
     "integration/test_leak_matrix.py": 29,

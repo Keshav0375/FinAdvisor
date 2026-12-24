@@ -7,3 +7,7 @@ ignore = ["B008"]
 
 [lint.isort]
 known-first-party = ["src"]
+
+[lint.per-file-ignores]
+# The frozen retrieval contract names EmbedUnavailable without the Error suffix.
+"src/retrieval/interfaces.py" = ["N818"]
