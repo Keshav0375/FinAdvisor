@@ -11,10 +11,16 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
+from src.auth.principal import build_auth
 from src.config import Settings
 from src.db.rls import UnsafeRoleError, assert_role_safe
 from src.db.session import build_engine
-from src.errors import AuthorizationError, FinAdvisorError
+from src.errors import (
+    AuthenticationError,
+    AuthorizationError,
+    AuthUnavailableError,
+    FinAdvisorError,
+)
 from src.observability.logging import RequestContextMiddleware, configure_logging
 from src.observability.tracing import init_tracing
 from src.pii import create_redactor
@@ -23,6 +29,11 @@ log = structlog.get_logger()
 
 _ERROR_STATUS_MAP: dict[type[FinAdvisorError], int] = {
     AuthorizationError: 403,
+}
+# status, code, message, retryable (arch 06 error envelope); the message is fixed.
+_AUTH_ERRORS: dict[type[FinAdvisorError], tuple[int, str, str, bool]] = {
+    AuthenticationError: (401, "UNAUTHENTICATED", "Authentication is required.", False),
+    AuthUnavailableError: (503, "UNAVAILABLE", "Authentication is temporarily unavailable.", True),
 }
 
 
@@ -43,6 +54,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
 
     await _check_db_role(app, settings)
+
+    app.state.auth = build_auth(settings)
+    if app.state.auth is None:
+        log.warning("auth_not_configured", effect="protected routes answer 503")
 
     app.state.redactor = create_redactor(settings)
     log.info("pii_redactor_initialized", mode=settings.pii_mode)
@@ -87,6 +102,8 @@ def create_app() -> FastAPI:
     app.middleware("http")(request_logging_middleware)
 
     app.add_exception_handler(FinAdvisorError, finadvisor_exception_handler)
+    for auth_error in _AUTH_ERRORS:
+        app.add_exception_handler(auth_error, auth_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     from src.api.probes import router as probes_router
@@ -94,6 +111,19 @@ def create_app() -> FastAPI:
     app.include_router(probes_router)
 
     return app
+
+
+async def auth_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    status, code, message, retryable = _AUTH_ERRORS[type(exc)]  # type: ignore[index]
+    log.warning("auth_rejected", reason=str(exc), status=status, path=request.url.path)
+    error = {
+        "code": code,
+        "message": message,
+        "request_id": structlog.contextvars.get_contextvars().get("request_id"),
+        "retryable": retryable,
+    }
+    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    return JSONResponse(status_code=status, content={"error": error}, headers=headers)
 
 
 async def finadvisor_exception_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -133,7 +163,6 @@ async def request_logging_middleware(
     call_next: Callable[[Request], Coroutine[Any, Any, Response]],
 ) -> Response:
     start = time.perf_counter()
-    user_id = request.headers.get("X-User-Id", "anonymous")
 
     try:
         response: Response = await call_next(request)
@@ -144,8 +173,8 @@ async def request_logging_middleware(
             method=request.method,
             path=request.url.path,
             duration_ms=round(duration_ms, 1),
-            user_id=user_id,
             exc_info=True,
+            **getattr(request.state, "log_ids", {}),
         )
         return JSONResponse(
             status_code=500,
@@ -159,7 +188,7 @@ async def request_logging_middleware(
         path=request.url.path,
         status=response.status_code,
         duration_ms=round(duration_ms, 1),
-        user_id=user_id,
+        **getattr(request.state, "log_ids", {}),
     )
     return response
 

@@ -1,7 +1,8 @@
 """Database roles and row-level security (arch 05 5.4 and 05-1 5.11).
 
-Migration 0003 creates the roles, grants and policies. This module holds what the runtime and the
-tests share with it, and the check that the connected role cannot get around RLS.
+Migration 0003 creates the roles, grants and policies; 0004 adds the user lookup policy. This
+module holds what the runtime and the tests share with them, and the check that the connected
+role cannot get around RLS.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ _SHARED = ("app", "eval", "eval_pin", "worker")
 # Table -> suffixes of the policy names `<table>_<suffix>` that must exist.
 _POLICY_SUFFIXES: dict[str, tuple[str, ...]] = {
     "tenants": ("select", "update_worker", "eval_pin"),
-    "users": ("select_app", "update_admin", "eval_pin"),
+    "users": ("select_app", "lookup", "update_admin", "eval_pin"),
     "documents": _CONTENT,
     "document_versions": _CONTENT,
     "chunks": _CONTENT,

@@ -19,6 +19,8 @@ sse-starlette = ">=2.0.0"
 python-jose = {version = ">=3.3.0", extras = ["cryptography"]}
 google-cloud-dlp = ">=3.0.0"
 pgvector = ">=0.3.0"
+# Cognito token verification (backend/src/auth); exact pin: its past CVEs were in PyJWKClient.
+pyjwt = {version = "2.15.1", extras = ["crypto"]}
 # SQLAlchemy asyncio needs it; declared so Poetry also installs it on Apple Silicon (arm64).
 greenlet = "3.5.0"
 

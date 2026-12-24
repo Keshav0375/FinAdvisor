@@ -258,3 +258,22 @@ class TestEngine:
         assert engine.pool.size() == 5  # type: ignore[attr-defined]
         assert engine.url.host == "db.test.invalid"
         assert "unit-db-pass" not in repr(engine.url)
+
+
+def test_cognito_keys_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every key of .env.example is read by config.py or is a compose host port (E0-T16 check)."""
+    lines = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8").splitlines()
+    example = dict(line.split("=", 1) for line in lines if "=" in line and line[0] != "#")
+    read = {field.validation_alias for field in Settings.model_fields.values()}
+    ports = {"POSTGRES_HOST_PORT", "KAFKA_HOST_PORT", "API_HOST_PORT"}
+    assert set(example) - read - ports == set()
+    assert "JWT_SECRET" not in example and "JWT_SECRET" not in read
+
+    for name, value in example.items():
+        monkeypatch.setenv(name, "filled-in" if value == "REPLACE_ME" else value)
+    settings = build()
+    assert settings.cognito_user_pool_id == example["COGNITO_USER_POOL_ID"]
+    assert settings.cognito_app_client_id == example["COGNITO_APP_CLIENT_ID"]
+    assert settings.cognito_region == example["COGNITO_REGION"]
+    assert example["COGNITO_JWKS_URL"] == "" and settings.cognito_jwks_url is None
+    assert settings.jwks_url.endswith(f"/{settings.cognito_user_pool_id}/.well-known/jwks.json")

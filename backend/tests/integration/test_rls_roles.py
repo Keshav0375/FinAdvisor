@@ -28,6 +28,7 @@ from tests.integration.rls_support import (
 from tests.test_migrations import (
     BACKEND_DIR,
     CLI_TIMEOUT_S,
+    HEAD,
     _admin_url,
     _alembic,
     _migrate,
@@ -257,7 +258,10 @@ def test_owner_can_migrate_again(database: str) -> None:
     for args in (
         ["src.entrypoint", "jobs", "migrate"],
         ["alembic", "stamp", "0002"],
-        ["alembic", "stamp", "0003"],
+        ["alembic", "stamp", HEAD],
+        # fa_owner owns the tables, so it can apply and remove a later revision itself.
+        ["alembic", "downgrade", "0003"],
+        ["alembic", "upgrade", "head"],
     ):
         result = subprocess.run(
             [sys.executable, "-m", *args],
@@ -395,9 +399,9 @@ async def test_non_superuser_admin_migrates_up_and_down(
         assert "permission denied to alter role" in refused.stdout + refused.stderr
 
         for args, version in (
-            (("src.entrypoint", "jobs", "migrate"), "0003"),
+            (("src.entrypoint", "jobs", "migrate"), HEAD),
             (("alembic", "downgrade", "0002"), "0002"),
-            (("alembic", "upgrade", "head"), "0003"),
+            (("alembic", "upgrade", "head"), HEAD),
         ):
             result = run(*args)
             assert result.returncode == 0, result.stdout + result.stderr
