@@ -11,6 +11,7 @@ either one fails the test.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -53,13 +54,17 @@ def _run_async(coro: Any) -> Any:
     return asyncio.run(coro)
 
 
-async def _admin_execute(statement: str) -> None:
-    engine = create_async_engine(_admin_url(), isolation_level="AUTOCOMMIT")
+async def _execute(database: str, statement: str) -> None:
+    engine = create_async_engine(_admin_url().set(database=database), isolation_level="AUTOCOMMIT")
     try:
         async with engine.connect() as conn:
             await conn.execute(text(statement))
     finally:
         await engine.dispose()
+
+
+async def _admin_execute(statement: str) -> None:
+    await _execute(_admin_url().database or "", statement)
 
 
 async def _scalars(database: str, statement: str) -> list[Any]:
@@ -187,6 +192,31 @@ def test_migrate_on_empty_database_reaches_head_and_is_idempotent(
     assert second.returncode == 0, second.stdout + second.stderr
     assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == [HEAD]
     assert _dump(database) == dump_after_first
+
+
+def _logged_failure(result: subprocess.CompletedProcess[str]) -> tuple[str, str, str]:
+    """(sqlstate, revision, source line) of the one `migrate_failed` log line, which carries no
+    message text: these three name the step."""
+    [line] = [line for line in result.stdout.splitlines() if "migrate_failed" in line]
+    logged = json.loads(line)
+    [path] = (BACKEND_DIR / "migrations/versions").glob(f"{logged['revision']}_*.py")
+    source = path.read_text().splitlines()[logged["line"] - 1].strip()
+    return logged["sqlstate"], logged["revision"], source
+
+
+def test_migrate_failure_names_the_revision_and_sqlstate(
+    new_database: Callable[[], str],
+) -> None:
+    database = new_database()
+    # Revision 0002 creates this table; 0001 does not, so the unversioned guard lets it run.
+    _run_async(_execute(database, "CREATE TABLE tenants (id int)"))
+
+    failed = _migrate(database)
+    output = failed.stdout + failed.stderr
+    assert failed.returncode == 1, output
+    step = "connection.exec_driver_sql(statement)"
+    assert _logged_failure(failed) == ("42P07", "0002", step), output
+    assert "CREATE TABLE" not in output
 
 
 def test_migrated_schema_is_identical_to_schema_sql(new_database: Callable[[], str]) -> None:

@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import json
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
+import asyncpg
 import pytest
 import uvicorn
 from alembic import command
 from alembic.config import Config
 from pydantic import ValidationError
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from src import entrypoint
 from src.config import Settings
@@ -143,12 +146,59 @@ def test_migrate_failure_is_nonzero_and_hides_the_password(
     assert password not in out
 
 
-def test_redact_removes_raw_and_url_quoted_password(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DB_PASSWORD", "p@ss/word")
-    settings = Settings()
-    redacted = entrypoint.redact("raw p@ss/word quoted p%40ss%2Fword", settings)
-    assert "p@ss/word" not in redacted
-    assert "p%40ss%2Fword" not in redacted
+def test_migrate_failure_never_logs_the_statement_or_the_driver_message(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parts = ("c2FsdHNhbHQ=", "c3RvcmVka2V5", "c2VydmVya2V5")
+    verifier = f"SCRAM-SHA-256$4096:{parts[0]}${parts[1]}:{parts[2]}"
+
+    class DriverError(Exception):
+        sqlstate = "42601"
+
+    def failing_upgrade(config: Config, revision: str) -> None:
+        statement = f"ALTER ROLE fa_app LOGIN PASSWORD '{verifier}'"
+        raise ProgrammingError(statement, {}, DriverError(f"syntax error near '{verifier}'"))
+
+    monkeypatch.setattr(command, "upgrade", failing_upgrade)
+    assert entrypoint.main(["jobs", "migrate"]) == 1
+    captured = capsys.readouterr()
+    for part in ("SCRAM", "syntax error", *parts):
+        assert part not in captured.out + captured.err
+    logged = json.loads(captured.out)
+    assert (logged["error_type"], logged["sqlstate"]) == ("ProgrammingError", "42601")
+    assert (logged["revision"], logged["line"]) == (None, None)
+
+
+_FAKE_REVISION = """revision, down_revision = "0009", "0008"
+def _run(error):
+    raise error
+def upgrade(error):
+    _run(error)
+"""
+
+
+@pytest.mark.parametrize(
+    ("error", "sqlstate", "line"),
+    [
+        # Our own error: the line that raised it.
+        (RuntimeError("needs a password"), None, 3),
+        # A database error: the line of upgrade() that names the step, not the shared helper.
+        (asyncpg.DuplicateTableError("exists"), "42P07", 5),
+    ],
+)
+def test_migrate_failure_logs_the_revision_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    sqlstate: str | None,
+    line: int,
+) -> None:
+    revision_file: dict[str, Any] = {}
+    exec(compile(_FAKE_REVISION, "0009_fake.py", "exec"), revision_file)
+    monkeypatch.setattr(command, "upgrade", lambda *a: revision_file["upgrade"](error))
+    assert entrypoint.main(["jobs", "migrate"]) == 1
+    logged = json.loads(capsys.readouterr().out)
+    assert (logged["sqlstate"], logged["revision"], logged["line"]) == (sqlstate, "0009", line)
 
 
 def _closed_port() -> int:
