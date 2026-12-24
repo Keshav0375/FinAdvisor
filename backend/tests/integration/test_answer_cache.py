@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -10,12 +11,15 @@ from typing import Any
 
 import asyncpg
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.cache.answer_cache import cache_key, get, put, refetch_cited_chunks
 from src.config import Settings
 from src.db.rls import PUBLIC_TENANT_ID
+from src.db.session import build_engine
 from tests.integration.rls_support import World, password
 from tests.integration.test_v3_schema import CLOSED, _insert, _row
 from tests.test_migrations import _admin_url
@@ -213,6 +217,29 @@ async def test_put_refuses_citations_without_a_chunk_id(
         with pytest.raises(KeyError):
             await put(session, "k", "a", [{"title": "t"}], [], "complete", ttl_s=60)
     assert await _rows(conn, "k") == 0
+
+
+async def test_database_errors_do_not_hold_bound_values(database: str) -> None:
+    url = _admin_url()
+    settings = Settings(_env_file=None).model_copy(  # type: ignore[call-arg]
+        update={
+            "db_host": url.host,
+            "db_port": url.port,
+            "db_name": database,
+            "db_user": "fa_app",
+            "db_password": SecretStr(password("fa_app")),
+        }
+    )
+    sessions = build_engine(settings)
+    answer = "a secret answer"  # not inline below: a traceback quotes its source lines
+    try:
+        async with sessions() as session:
+            # No principal settings, so the insert fails with the answer among its parameters.
+            with pytest.raises(DBAPIError, match="app.tenant_id") as raised:
+                await put(session, "k", answer, [], [], "complete", ttl_s=60)
+    finally:
+        await sessions.kw["bind"].dispose()
+    assert answer not in "".join(traceback.format_exception(raised.value))
 
 
 async def _chunk(conn: asyncpg.Connection, ids: dict[str, uuid.UUID], **values: Any) -> uuid.UUID:

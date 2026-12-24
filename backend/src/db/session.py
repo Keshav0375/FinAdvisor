@@ -9,6 +9,8 @@ def build_engine(settings: Settings) -> async_sessionmaker[AsyncSession]:
     engine = create_async_engine(
         settings.database_dsn,
         echo=False,
+        # Errors get logged; bound values hold answers and messages, which must not be.
+        hide_parameters=True,
         pool_size=settings.db_pool_size,
         max_overflow=10,
         connect_args={
