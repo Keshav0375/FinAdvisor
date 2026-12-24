@@ -1,0 +1,67 @@
+{
+  "additionalProperties": false,
+  "description": "One retrieved child chunk; `text` is the text of its parent chunk.",
+  "properties": {
+    "chunk_id": {
+      "format": "uuid",
+      "title": "Chunk Id",
+      "type": "string"
+    },
+    "doc_version": {
+      "format": "uuid",
+      "title": "Doc Version",
+      "type": "string"
+    },
+    "section_path": {
+      "title": "Section Path",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "rrf": {
+      "title": "Rrf",
+      "type": "number"
+    },
+    "rerank_score": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rerank Score"
+    },
+    "parent_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Parent Id"
+    },
+    "retrieval_degraded": {
+      "default": false,
+      "title": "Retrieval Degraded",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "chunk_id",
+    "doc_version",
+    "section_path",
+    "text",
+    "rrf",
+    "parent_id"
+  ],
+  "title": "Passage",
+  "type": "object"
+}
