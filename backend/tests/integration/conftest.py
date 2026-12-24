@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 
+import asyncpg
 import pytest
 
 from tests.conftest import require_service
 from tests.helpers.kafka_control import KafkaControlError, kafka_off, kafka_state
+from tests.integration.rls_support import World, seed_world
+from tests.integration.test_v3_schema import conn, database
+from tests.test_migrations import new_database
+
+# Imported so that the schema and RLS tests share them without per-module imports.
+__all__ = ["conn", "database", "new_database"]
 
 # `make test-integration` sets it: the broker is then the compose service the `kafka_stopped`
 # fixture can stop. Where Kafka is a plain service container (GitHub Actions) there is no compose
@@ -61,3 +68,8 @@ def kafka_stopped() -> Iterator[None]:
     require_service("Kafka (docker compose)", reachable, detail)
     with kafka_off():
         yield
+
+
+@pytest.fixture
+async def world(conn: asyncpg.Connection, database: str) -> AsyncIterator[World]:
+    yield await seed_world(conn, database)

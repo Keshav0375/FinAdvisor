@@ -66,6 +66,16 @@ class StubFactory:
         return self.session
 
 
+@pytest.fixture(autouse=True)
+def stub_role_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One statement instead of the catalog queries, which the integration tests run for real."""
+
+    async def check(session: Any) -> None:
+        await session.execute("SELECT 1")
+
+    monkeypatch.setattr(probes, "assert_role_safe", check)
+
+
 @pytest.fixture
 async def client_for() -> AsyncGenerator[Any, None]:
     """Build a fresh app (no lifespan) with state set by the test, yield a client factory."""

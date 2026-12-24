@@ -32,7 +32,7 @@ from tests.conftest import TEST_DATABASE_URL, TEST_ENV, require_service
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = BACKEND_DIR / "db" / "schema.sql"
 CLI_TIMEOUT_S = 120
-HEAD = "0002"
+HEAD = "0003"
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("postgres_available", "pg_tools")]
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
@@ -11,6 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from src.config import Settings
+from src.db.rls import UnsafeRoleError, assert_role_safe
 from src.db.session import build_engine
 from src.errors import AuthorizationError, FinAdvisorError
 from src.observability.logging import RequestContextMiddleware, configure_logging
@@ -40,6 +42,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool_size=settings.db_pool_size,
     )
 
+    await _check_db_role(app, settings)
+
     app.state.redactor = create_redactor(settings)
     log.info("pii_redactor_initialized", mode=settings.pii_mode)
 
@@ -57,6 +61,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if app.state.tracer is not None:
         app.state.tracer.shutdown()
     log.info("app_shutdown")
+
+
+async def _check_db_role(app: FastAPI, settings: Settings) -> None:
+    """Refuse to start as a role that RLS does not bind.
+
+    A database that cannot be asked does not stop the start: /readyz runs the same check and keeps
+    the instance out of service until it passes.
+    """
+    try:
+        async with asyncio.timeout(settings.db_connect_timeout_s):
+            async with app.state.db() as session:
+                await assert_role_safe(session)
+    except UnsafeRoleError as exc:
+        log.error("startup_refused_unsafe_db_role", problems=str(exc))
+        raise
+    except Exception as exc:
+        log.warning("startup_db_role_unchecked", error_type=type(exc).__name__)
 
 
 def create_app() -> FastAPI:

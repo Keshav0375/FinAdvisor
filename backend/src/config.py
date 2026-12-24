@@ -68,6 +68,12 @@ class Settings(BaseSettings):
     db_name: str = _env("DB_NAME")
     db_user: str = _env("DB_USER")
     db_password: SecretStr = _env("DB_PASSWORD")
+    # Passwords of the four database roles (arch 05 5.4). Only `jobs migrate` needs them, to create
+    # the roles; a runtime process logs in with DB_USER and DB_PASSWORD.
+    fa_owner_password: SecretStr | None = _env("FA_OWNER_PASSWORD", default=None)
+    fa_app_password: SecretStr | None = _env("FA_APP_PASSWORD", default=None)
+    fa_worker_password: SecretStr | None = _env("FA_WORKER_PASSWORD", default=None)
+    fa_eval_password: SecretStr | None = _env("FA_EVAL_PASSWORD", default=None)
     db_pool_size: int = _env("DB_POOL_SIZE", gt=0)
     db_statement_timeout_ms: int = _env("DB_STATEMENT_TIMEOUT_MS", gt=0)
     db_connect_timeout_s: float = _env("DB_CONNECT_TIMEOUT_S", default=10.0, gt=0)
@@ -109,9 +115,19 @@ class Settings(BaseSettings):
             raise ValueError("must not be empty")
         return value
 
-    @field_validator("db_password", "anthropic_api_key", mode="after")
+    @field_validator(
+        "db_password",
+        "anthropic_api_key",
+        "fa_owner_password",
+        "fa_app_password",
+        "fa_worker_password",
+        "fa_eval_password",
+        mode="after",
+    )
     @classmethod
-    def _secret_not_blank(cls, value: SecretStr) -> SecretStr:
+    def _secret_not_blank(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
         secret = value.get_secret_value().strip()
         if not secret:
             raise ValueError("must not be empty")

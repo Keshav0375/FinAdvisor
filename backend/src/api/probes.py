@@ -9,9 +9,9 @@ from typing import Literal
 import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
 
 from src.config import Settings
+from src.db.rls import UnsafeRoleError, assert_role_safe
 from src.model_lifecycle import check_models
 
 log = structlog.get_logger()
@@ -68,7 +68,11 @@ async def _check_db(request: Request, settings: Settings) -> CheckResult:
     try:
         async with asyncio.timeout(settings.readiness_timeout_s):
             async with request.app.state.db() as session:
-                await session.execute(text("SELECT 1"))
+                await assert_role_safe(session)
+    except UnsafeRoleError as exc:
+        # The message holds role and table names only.
+        log.error("readyz_db_unsafe_role", problems=str(exc))
+        return "fail"
     except Exception as exc:
         # Type only: the message can carry the host or the DSN.
         log.warning("readyz_db_failed", error_type=type(exc).__name__)

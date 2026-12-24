@@ -9,7 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from src.config import Settings
 from src.db.session import build_engine
 from src.main import create_app
-from tests.conftest import TEST_DATABASE_URL
+from tests.conftest import TEST_DATABASE_URL, TEST_ENV
 
 CLOSED_PORT_BUDGET_S = 5.0
 
@@ -27,8 +27,8 @@ def _client_for_db(monkeypatch: pytest.MonkeyPatch, host: str, port: int) -> Asy
     monkeypatch.setenv("DB_HOST", host)
     monkeypatch.setenv("DB_PORT", str(port))
     monkeypatch.setenv("DB_NAME", TEST_DATABASE_URL.database or "")
-    monkeypatch.setenv("DB_USER", TEST_DATABASE_URL.username or "")
-    monkeypatch.setenv("DB_PASSWORD", TEST_DATABASE_URL.password or "")
+    monkeypatch.setenv("DB_USER", "fa_app")
+    monkeypatch.setenv("DB_PASSWORD", TEST_ENV["FA_APP_PASSWORD"])
     settings = Settings()  # type: ignore[call-arg]
     app = create_app()
     app.state.settings = settings
@@ -37,7 +37,7 @@ def _client_for_db(monkeypatch: pytest.MonkeyPatch, host: str, port: int) -> Asy
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("postgres_available")
+@pytest.mark.usefixtures("integration_schema")
 async def test_readyz_200_against_real_postgres(monkeypatch: pytest.MonkeyPatch) -> None:
     assert TEST_DATABASE_URL is not None
     async with _client_for_db(

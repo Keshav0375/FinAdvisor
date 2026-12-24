@@ -26,6 +26,17 @@ TEST_ENV: dict[str, str] = {
     "DB_POOL_SIZE": "5",
     "DB_STATEMENT_TIMEOUT_MS": "30000",
     "ANTHROPIC_API_KEY": "unit-anthropic-key",
+    # The migrate job sets these on the cluster-wide roles, so the environment wins (compose
+    # already created the roles with its values); the fallbacks are test-only.
+    **{
+        key: os.environ.get(key) or f"unit-{key.lower()}"
+        for key in (
+            "FA_OWNER_PASSWORD",
+            "FA_APP_PASSWORD",
+            "FA_WORKER_PASSWORD",
+            "FA_EVAL_PASSWORD",
+        )
+    },
 }
 
 MIGRATE_TIMEOUT_S = 120
