@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
-from urllib.parse import quote
 
 import structlog
 import uvicorn
@@ -39,12 +39,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def redact(message: str, settings: Settings) -> str:
-    """Remove the database password (raw and URL-quoted) from `message`."""
-    password = settings.db_password.get_secret_value()
-    for variant in {password, quote(password, safe="")}:
-        message = message.replace(variant, "***")
-    return message
+def failure_fields(exc: Exception) -> dict[str, str | int | None]:
+    """What a failed migration may log. No message and no statement: both can hold the SCRAM
+    verifier of a role (a syntax error quotes the token near it)."""
+    sqlstate = getattr(getattr(exc, "orig", exc), "sqlstate", None)  # `orig`: SQLAlchemy wraps
+    frames = [
+        (frame.f_globals["revision"], line)
+        for frame, line in traceback.walk_tb(exc.__traceback__)
+        if {"revision", "down_revision"} <= frame.f_globals.keys()
+    ]
+    # For a database error the line in upgrade() names the step; the deepest is a shared helper.
+    revision, line = frames[0 if sqlstate else -1] if frames else (None, None)
+    return {
+        "error_type": type(exc).__name__,
+        "sqlstate": sqlstate,
+        "revision": revision,
+        "line": line,
+    }
 
 
 def config_errors(exc: ValidationError) -> list[dict[str, str]]:
@@ -68,11 +79,10 @@ def run_migrate(settings: Settings) -> int:
     except UnversionedSchemaError as exc:
         log.error("migrate_refused", reason=str(exc), database=settings.db_name)
         return EXIT_FAILED
-    except Exception as exc:  # any failure must end the job non-zero without leaking the DSN
+    except Exception as exc:  # any failure must end the job non-zero without leaking a secret
         log.error(
             "migrate_failed",
-            error_type=type(exc).__name__,
-            error=redact(str(exc), settings),
+            **failure_fields(exc),
             host=settings.db_host,
             port=settings.db_port,
             database=settings.db_name,

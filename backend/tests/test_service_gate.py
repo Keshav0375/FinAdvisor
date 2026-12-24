@@ -30,7 +30,7 @@ SUBPROCESS_TIMEOUT_S = 120
 
 # Every kept test that used `requires_db` before E0-T12, per file (E0-T16 removed the v2 ones).
 FORMER_REQUIRES_DB = {
-    "test_migrations.py": 5,
+    "test_migrations.py": 6,  # one added later: a failure inside a revision
     "test_probes_integration.py": 2,
 }
 # Integration tests added since, per file: the Kafka reachability test (E0-T12), the Postgres
@@ -46,7 +46,7 @@ ADDED_INTEGRATION = {
     "integration/test_answer_cache.py": 14,
     "integration/test_leak_matrix.py": 29,
     # Embedding generations (E1-T10).
-    "integration/test_generations.py": 14,
+    "integration/test_generations.py": 16,
     "integration/test_rls_roles.py": 23,
     "integration/test_wrong_cell.py": 2,
     "integration/test_principal.py": 6,

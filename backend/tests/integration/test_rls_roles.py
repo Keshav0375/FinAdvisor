@@ -31,6 +31,7 @@ from tests.test_migrations import (
     HEAD,
     _admin_url,
     _alembic,
+    _logged_failure,
     _migrate,
     _pg_env,
     _scalars_sync,
@@ -398,7 +399,9 @@ async def test_non_superuser_admin_migrates_up_and_down(
         finally:
             await conn.execute("ALTER ROLE fa_eval NOBYPASSRLS")
         assert refused.returncode != 0
-        assert "permission denied to alter role" in refused.stdout + refused.stderr
+        step = "_run(_role_statement(role, password))"
+        assert _logged_failure(refused) == ("42501", "0003", step)
+        assert "SCRAM" not in refused.stdout + refused.stderr
 
         for args, version in (
             (("src.entrypoint", "jobs", "migrate"), HEAD),
@@ -433,7 +436,8 @@ async def test_admin_not_owning_the_database_is_refused(
         assert result.returncode == 0, result.stdout + result.stderr
         refused = run("src.entrypoint", "jobs", "migrate")
         assert refused.returncode != 0
-        assert "database owner or a superuser must run" in refused.stdout + refused.stderr
+        # P0001 at this line is the RAISE that asks for the database owner or a superuser.
+        assert _logged_failure(refused) == ("P0001", "0003", "_run(_TEMPORARY_GONE)")
         assert await asyncio.to_thread(
             _scalars_sync, target, "SELECT version_num FROM alembic_version"
         ) == ["0002"]

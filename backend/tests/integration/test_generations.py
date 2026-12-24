@@ -13,6 +13,7 @@ from typing import Any
 import asyncpg
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -175,6 +176,28 @@ async def test_update_of_no_row_is_an_error(world: World, conn: asyncpg.Connecti
     assert (await _pointer(conn, PUBLIC_TENANT_ID), await _status(conn)) == (1, "validating")
 
 
+@pytest.mark.parametrize("statement", ["_FLIP", "_SET_STATUS"])
+async def test_activate_is_all_or_nothing(
+    world: World, conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch, statement: str
+) -> None:
+    public = PUBLIC_TENANT_ID
+    await _validating(world)
+    async with _as(world, "fa_worker", public) as db:
+        with monkeypatch.context() as patch:
+            no_row = text(f"{getattr(generations, statement).text} AND false")
+            patch.setattr(generations, statement, no_row)
+            with pytest.raises(GenerationError, match="not updated"):
+                await generations.activate(db, public, 2, PASSED)
+        await db.commit()
+    assert (await _pointer(conn, public), await _status(conn)) == (1, "validating")
+
+    async with _as(world, "fa_worker", public) as db:
+        await generations.activate(db, public, 2, PASSED)
+        assert (await _pointer(conn, public), await _status(conn)) == (1, "validating")
+        await db.rollback()
+    assert (await _pointer(conn, public), await _status(conn)) == (1, "validating")
+
+
 async def test_start_and_retire(world: World, conn: asyncpg.Connection) -> None:
     public, a = PUBLIC_TENANT_ID, world.a["tenant"]
 
@@ -291,10 +314,20 @@ async def test_flip_no_downtime(world: World, conn: asyncpg.Connection) -> None:
         await more(3)
         await _live(world, world.a["tenant"])
         await more(3)
+        assert seen[-1] == new
+        for tenant in (world.a["tenant"], PUBLIC_TENANT_ID):
+            async with _as(world, "fa_worker", tenant) as worker:
+                await generations.rollback(worker, tenant, 1)
+                await more(3)  # queries run while the rollback holds its locks
+                assert await _pointer(conn, tenant) == 2
+                await worker.commit()
+            await more(3)
         stop.set()
         await queries
     assert all(ids in (old, new) for ids in seen), "a query saw two generations"
-    assert seen[0] == old and seen[-1] == new
+    assert seen[0] == old and seen[-1] == old
+    for tenant in (world.a["tenant"], PUBLIC_TENANT_ID):
+        assert await _pointer(conn, tenant) == 1
 
 
 async def test_rollback(world: World, conn: asyncpg.Connection) -> None:
