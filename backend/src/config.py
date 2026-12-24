@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     db_statement_timeout_ms: int = _env("DB_STATEMENT_TIMEOUT_MS", gt=0)
     db_connect_timeout_s: float = _env("DB_CONNECT_TIMEOUT_S", default=10.0, gt=0)
 
+    # Hybrid retrieval (arch 05-1 5.12): the RRF constant, the HNSW search width, the statement
+    # timeout of one attempt, the rows each leg returns and the fused candidates kept.
+    rrf_k: int = _env("RRF_K", default=60, gt=0)
+    hnsw_ef_search: int = _env("HNSW_EF_SEARCH", default=40, gt=0, le=1000)
+    retrieval_timeout_ms: int = _env("RETRIEVAL_TIMEOUT_MS", default=400, gt=0)
+    retrieval_leg_limit: int = _env("RETRIEVAL_LEG_LIMIT", default=30, gt=0)
+    retrieval_candidate_limit: int = _env("RETRIEVAL_CANDIDATE_LIMIT", default=30, gt=0)
+
     # HTTP server (the `api` entrypoint); PORT is the Cloud Run convention
     port: int = _env("PORT", default=8000, gt=0, le=65535)
 
