@@ -77,9 +77,24 @@ def test_boundaries(scores: list[float], answer: bool) -> None:
 
 def test_degraded_and_empty() -> None:
     assert refused(gate([], CONFIG))
-    for scores in ([None, None], [0.875, None]):
-        decision = gate(passages(scores), CONFIG)
-        assert decision == GateDecision(answer=True, reason="DEGRADED", score=None, gap=None)
+    decision = gate(passages([None] * 7), CONFIG)
+    assert decision == GateDecision(answer=True, reason="DEGRADED", score=None, gap=None)
+
+
+@pytest.mark.parametrize(
+    "scores",
+    [
+        [None, 0.75, 0.5],  # top
+        [0.875, None, 0.5],  # middle
+        [0.875, 0.5, None],  # last
+        [0.875, None],
+        [0.01, 0.0, 0.0, 0.0, 0.0, None],
+        [0.875, 0.75, 0.75, 0.75, 0.75, 0.5, None],  # beyond the gap passage
+    ],
+)
+def test_partly_missing_rerank_scores_refuse(scores: list[float | None]) -> None:
+    decision = gate(passages(scores), CONFIG)
+    assert decision == GateDecision(answer=False, reason="LOW_CONFIDENCE", score=None, gap=None)
 
 
 def test_committed_config_loads_and_is_labelled_demo() -> None:

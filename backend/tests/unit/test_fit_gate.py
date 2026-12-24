@@ -16,7 +16,9 @@ if not IN_CHECKOUT:
 from scripts import fit_gate  # noqa: E402
 
 
-def item(scores: list[float], answerable: bool = True, sentinel: bool = False) -> dict[str, Any]:
+def item(
+    scores: list[float | None], answerable: bool = True, sentinel: bool = False
+) -> dict[str, Any]:
     return {
         "id": f"demo-{scores}-{answerable}-{sentinel}",
         "question": "DEMO question",
@@ -92,6 +94,47 @@ def test_fit_fails_without_a_precise_point(
     assert run(write_set(tmp_path / "demo.json", items), out) == 1
     assert message in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_check_fails_when_thresholds_refuse_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The committed set holds an item with no candidates, refused whatever the thresholds are.
+    out = tmp_path / "out.json"
+    content = load_config().model_dump(mode="json")
+    content.update(GATE_SCORE_MIN=0, GATE_GAP_MIN=0)
+    out.write_text(json.dumps(content), encoding="utf-8")
+    assert run(fit_gate.DEFAULT_SET, out, "--check") == 1
+    assert "zero refusals" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "scores",
+    [[], [None, None], [0.875, None]],
+    ids=["no-candidates", "no-scores", "partly-scored"],
+)
+def test_items_the_thresholds_do_not_decide_are_not_refusals(
+    tmp_path: Path, scores: list[float | None]
+) -> None:
+    # The only threshold refusal is wrong; ten undecided items must not lift it to 10/11.
+    items = [item([0.5]), item([0.875]), item([0.875], answerable=False)]
+    items += [item(scores, answerable=False)] * 10
+    out = tmp_path / "out.json"
+    assert run(write_set(tmp_path / "demo.json", items), out) == 1
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "scores",
+    [[], [None, None], [0.875, None]],
+    ids=["no-candidates", "no-scores", "partly-scored"],
+)
+def test_undecided_items_are_not_counted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], scores: list[float | None]
+) -> None:
+    items = [item([0.875]), item([0.25], answerable=False), item(scores, answerable=False)]
+    assert run(write_set(tmp_path / "demo.json", items), tmp_path / "out.json") == 0
+    assert "precision 1/1, refused 1/1 of the refuse class" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

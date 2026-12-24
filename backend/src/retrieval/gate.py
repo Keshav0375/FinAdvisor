@@ -42,6 +42,7 @@ class GateConfig(BaseModel):
     rerank_model: str = Field(min_length=1)
     fitted_on: str
     demo_set: bool  # true: fitted on synthetic scores, so the thresholds measure nothing
+    # correct / all refusals, over set items that the thresholds decide (every candidate scored)
     precision: float = Field(ge=0, le=1)
     date: datetime.date
 
@@ -70,12 +71,14 @@ def decide(passages: Sequence[Passage], score_min: float, gap_min: float) -> Gat
     """The decision rule, shared with the fit. `passages` are in rerank order, best first."""
     if not passages:
         return GateDecision(answer=False, reason="LOW_CONFIDENCE", score=None, gap=None)
-    top = passages[0].rerank_score
-    last = passages[: GAP_INDEX + 1][-1].rerank_score
-    if top is None or last is None:
+    scores = [p.rerank_score for p in passages if p.rerank_score is not None]
+    if not scores:
         # Reranker unavailable (RRF order): the thresholds do not apply to RRF scores.
         # ASSUMPTION: the arch does not say, so only an empty result refuses.
         return GateDecision(answer=True, reason="DEGRADED", score=None, gap=None)
+    if len(scores) < len(passages):  # partly scored is a fault, not the RRF case: refuse
+        return GateDecision(answer=False, reason="LOW_CONFIDENCE", score=None, gap=None)
+    top, last = scores[0], scores[: GAP_INDEX + 1][-1]
     gap = top - last
     answer = top >= score_min and gap >= gap_min  # written so that NaN refuses
     return GateDecision(

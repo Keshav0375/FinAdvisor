@@ -33,18 +33,25 @@ class Item(BaseModel):
     question: str
     answerable: bool
     sentinel: bool = False  # must be refused, whatever `answerable` says
-    rerank_scores: list[float]
+    rerank_scores: list[float | None]  # one per candidate
 
     @field_validator("rerank_scores")
     @classmethod
-    def _in_range(cls, scores: list[float]) -> list[float]:
-        if not all(0 <= score <= 1 for score in scores):
+    def _in_range(cls, scores: list[float | None]) -> list[float | None]:
+        scored = [score for score in scores if score is not None]
+        if not all(0 <= score <= 1 for score in scored):
             raise ValueError("rerank scores must be between 0 and 1")
-        return sorted(scores, reverse=True)
+        # Best first; a partly scored list has no rerank order and is refused anyway.
+        return [*sorted(scored, reverse=True), *[None] * (len(scores) - len(scored))]
 
     @property
     def must_refuse(self) -> bool:
         return self.sentinel or not self.answerable
+
+    @property
+    def decided_by_thresholds(self) -> bool:
+        """Without candidates, or with any score missing, no threshold changes the outcome."""
+        return bool(self.rerank_scores) and None not in self.rerank_scores
 
     def passages(self) -> list[Passage]:
         blank = UUID(int=0)
@@ -82,7 +89,7 @@ def score_point(items: list[Item], score_min: float, gap_min: float) -> tuple[in
     for item in items:
         if decide(item.passages(), score_min, gap_min).answer:
             answered += not item.must_refuse
-        else:
+        elif item.decided_by_thresholds:
             total += 1
             correct += item.must_refuse
     return correct, total, answered / sum(not item.must_refuse for item in items)
@@ -129,7 +136,7 @@ def check(items: list[Item], set_hash: str, config: GateConfig) -> str:
 
 
 def summary(items: list[Item], config: GateConfig, correct: int, total: int, recall: float) -> str:
-    refuse_class = sum(item.must_refuse for item in items)
+    refuse_class = sum(item.must_refuse and item.decided_by_thresholds for item in items)
     demo = " (synthetic DEMO set, not a quality measurement)" if config.demo_set else ""
     return (
         f"GATE_SCORE_MIN={config.GATE_SCORE_MIN} GATE_GAP_MIN={config.GATE_GAP_MIN} "
