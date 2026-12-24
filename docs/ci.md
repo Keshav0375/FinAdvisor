@@ -63,7 +63,7 @@ Run on 2026-12-20, draft pull requests #453 to #456, all closed after the runs.
 ## Scripts
 
 - `scripts/check_pg_major.sh` reads the expected PostgreSQL major from `ci/pg_major` (the one file
-  that holds it, value `17`, the RDS major, ADR-049), fails unless the service container's
+  that holds it, value `17`, the RDS major, ADR-040), fails unless the service container's
   `SHOW server_version_num` major matches, and fails unless `docker-compose.yml` and the workflow
   name the same pgvector image ending in `-pg<major>`. Exit 1 = wrong major or image, 2 = cannot
   check. Bumping the major is a change to `ci/pg_major`, the compose image and the workflow image

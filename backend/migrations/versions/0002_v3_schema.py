@@ -129,11 +129,13 @@ UPGRADE_STATEMENTS: tuple[str, ...] = (
                             valid_range WITH &&)
         WHERE (upper_inf(system_range))
 )""",
-    # valid_from is the lower bound of valid_range; NULL (unbounded) counts as one value.
+    # valid_from is the lower bound of valid_range; NULL (unbounded) counts as one value. Current
+    # rows only, so a reverted edit can come back; kind, so a parent and its child may share text.
     """CREATE UNIQUE INDEX chunks_identity
-    ON chunks (tenant_id, document_id, section_path, chunk_index, chunk_hash,
+    ON chunks (tenant_id, document_id, section_path, chunk_index, kind, chunk_hash,
                lower(valid_range), embed_gen)
-    NULLS NOT DISTINCT""",
+    NULLS NOT DISTINCT
+    WHERE upper_inf(system_range)""",
     # One partial HNSW index per embedding generation (05 5.12).
     """CREATE INDEX chunks_embedding_gen1_hnsw ON chunks
     USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)
@@ -284,6 +286,7 @@ UPGRADE_STATEMENTS: tuple[str, ...] = (
 )
 
 # Children first. The v3 rows are lost; the v2 tables come back exactly as 0001 left them.
+# btree_gist stays, like the extensions of 0001: it may have existed before this revision.
 DOWNGRADE_STATEMENTS: tuple[str, ...] = (
     "DROP TABLE feedback, eval_scores, langfuse_usage, llm_ledger, erasure_proof, "
     "erasure_ledger, quarantine_items, outbox, ingest_jobs, answer_cache, turn_events, "
@@ -293,7 +296,6 @@ DOWNGRADE_STATEMENTS: tuple[str, ...] = (
     "ALTER TABLE v2_documents RENAME TO documents",
     "ALTER TABLE v2_chunks RENAME CONSTRAINT v2_chunks_pkey TO chunks_pkey",
     "ALTER TABLE v2_chunks RENAME TO chunks",
-    "DROP EXTENSION btree_gist",
 )
 
 

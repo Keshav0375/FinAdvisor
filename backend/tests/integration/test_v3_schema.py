@@ -244,6 +244,106 @@ GENERATION_FK = {
     ("chunks", "embed_gen", "embedding_generations", "gen"),
 }
 
+# Every primary key and unique index, as pg_get_indexdef writes it after "USING btree ".
+UNIQUE_KEYS = {
+    "tenants": {"PK (id)", "(slug)"},
+    "users": {"PK (tenant_id, id)", "(tenant_id, idp_sub)"},
+    "documents": {"PK (tenant_id, id)", "(tenant_id, doc_key)"},
+    "document_versions": {
+        "PK (tenant_id, version_id)",
+        "(tenant_id, doc_id, version_key, bronze_sha256) WHERE upper_inf(system_range)",
+    },
+    "chunks": {
+        "PK (tenant_id, id)",
+        "(tenant_id, document_id, section_path, chunk_index, kind, chunk_hash, "
+        "lower(valid_range), embed_gen) NULLS NOT DISTINCT WHERE upper_inf(system_range)",
+    },
+    "embedding_generations": {"PK (gen)"},
+    "conversations": {"PK (tenant_id, id)"},
+    "messages": {"PK (tenant_id, id)"},
+    "turn_events": {"PK (tenant_id, turn_id, seq)"},
+    "answer_cache": {"PK (tenant_id, cache_key)"},
+    "ingest_jobs": {"PK (tenant_id, id)"},
+    "outbox": {"PK (tenant_id, id)"},
+    "quarantine_items": {"PK (tenant_id, id)"},
+    "erasure_ledger": {"PK (tenant_id, doc_key_hash, sha256)"},
+    "erasure_proof": {"PK (tenant_id, request_id)"},
+    "llm_ledger": {"PK (id)"},
+    "langfuse_usage": {"PK (month)"},
+    "eval_scores": {"PK (tenant_id, id)"},
+    "feedback": {"PK (tenant_id, id)"},
+}
+
+
+def _one_of(column: str, *values: str) -> str:
+    listed = ", ".join(f"'{value}'::text" for value in values)
+    return f"CHECK (({column} = ANY (ARRAY[{listed}])))"
+
+
+TIER = "CHECK (((tier_required >= 1) AND (tier_required <= 3)))"
+CHECKS = [
+    ("tenants", _one_of("kind", "firm", "public", "eval")),
+    ("users", _one_of("role", "advisor", "compliance", "admin")),
+    ("users", "CHECK (((tier >= 1) AND (tier <= 3)))"),
+    ("users", "CHECK ((jurisdictions <@ ARRAY['US'::text, 'EU'::text, 'UK'::text]))"),
+    ("documents", TIER),
+    (
+        "document_versions",
+        _one_of("status", "ingesting", "active", "superseded", "quarantined", "erased"),
+    ),
+    ("chunks", _one_of("kind", "child", "parent")),
+    ("chunks", TIER),
+    ("chunks", "CHECK (((embedding IS NULL) OR (kind = 'child'::text)))"),
+    ("embedding_generations", _one_of("status", "building", "validating", "active", "retired")),
+    ("messages", _one_of("status", "complete", "refused", "interrupted", "failed")),
+    ("ingest_jobs", _one_of("state", "queued", "running", "done", "failed")),
+    ("quarantine_items", _one_of("stage", "scan", "contract")),
+    ("langfuse_usage", "CHECK ((EXTRACT(day FROM month) = (1)::numeric))"),
+    ("feedback", "CHECK ((score = ANY (ARRAY['-1'::integer, 1])))"),
+]
+
+# Every other column is NOT NULL.
+NULLABLE = {
+    "document_versions.attribution_text",
+    "chunks.parent_id",
+    "chunks.context_prefix",
+    "chunks.embedding",
+    "chunks.tsv",
+    "conversations.title",
+    "messages.model",
+    "messages.prompt_version",
+    "messages.citations",
+    "messages.retrieval_chunk_ids",
+    "messages.usage",
+    "messages.refusal_code",
+    "turn_events.request_hash",
+    "ingest_jobs.claimed_at",
+    "outbox.published_at",
+    "quarantine_items.document_id",
+    "quarantine_items.detail",
+    "llm_ledger.request_id",
+    "feedback.comment",
+}
+# Every other column has no default.
+DEFAULTS = {
+    "tenants.home_cell": "'use1-a'::text",
+    "tenants.corpus_epoch": "0",
+    "tenants.acl_version": "0",
+    "tenants.active_embed_gen": "1",
+    "tenants.llm_egress_ack": "false",
+    "document_versions.scan_passed": "false",
+    "conversations.created_at": "now()",
+    "conversations.updated_at": "now()",
+    "messages.retrieval_degraded": "false",
+    "ingest_jobs.attempts": "0",
+    "outbox.created_at": "now()",
+    "erasure_ledger.requested_at": "now()",
+    "erasure_proof.proved_at": "now()",
+    "llm_ledger.ts": "now()",
+    "langfuse_usage.units": "0",
+    "eval_scores.created_at": "now()",
+}
+
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 2, 1, tzinfo=UTC)
 CURRENT = asyncpg.Range(T0, None)
@@ -381,8 +481,10 @@ def _row(table: str, ids: dict[str, uuid.UUID]) -> dict[str, Any]:
     return {"tenant_id": ids["tenant"], **rows[table]}
 
 
-async def _seed_tenant(conn: asyncpg.Connection, slug: str) -> dict[str, uuid.UUID]:
-    """One tenant with one parent row of each kind."""
+async def _seed_tenant(
+    conn: asyncpg.Connection, slug: str, same_ids: dict[str, uuid.UUID] | None = None
+) -> dict[str, uuid.UUID]:
+    """One tenant with one parent row of each kind, under the ids of `same_ids` when given."""
     ids = {"tenant": uuid.uuid4()}
     await _insert(conn, "tenants", {"id": ids["tenant"], "slug": slug, "kind": "firm"})
     for name, table, key in (
@@ -398,6 +500,8 @@ async def _seed_tenant(conn: asyncpg.Connection, slug: str) -> dict[str, uuid.UU
             row.update(kind="parent", parent_id=None)
         if table == "document_versions":
             row.update(valid_range=_years(1990, 1991))
+        if same_ids:
+            row[key] = same_ids[name]
         await _insert(conn, table, row)
         ids[name] = row[key]
     return ids
@@ -463,6 +567,47 @@ def test_all_tables_exist(new_database: Callable[[], str]) -> None:  # noqa: F81
     )
 
 
+def test_keys_checks_and_defaults(database: str) -> None:
+    keys: dict[str, set[str]] = {}
+    for line in _scalars_sync(
+        database,
+        "SELECT t.relname || '|' || CASE WHEN i.indisprimary THEN 'PK ' ELSE '' END "
+        "|| split_part(pg_get_indexdef(i.indexrelid), ' USING btree ', 2) "
+        "FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid "
+        "WHERE i.indisunique AND t.relnamespace = 'public'::regnamespace",
+    ):
+        table, definition = line.split("|", 1)
+        if table in COLUMNS:
+            keys.setdefault(table, set()).add(definition)
+    assert keys == UNIQUE_KEYS
+
+    checks = [
+        tuple(line.split("|", 1))
+        for line in _scalars_sync(
+            database,
+            "SELECT conrelid::regclass::text || '|' || pg_get_constraintdef(oid) "
+            "FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace",
+        )
+    ]
+    assert sorted(check for check in checks if check[0] in COLUMNS) == sorted(CHECKS)
+
+    nullable, defaults = set(), {}
+    for line in _scalars_sync(
+        database,
+        "SELECT concat_ws('|', table_name, column_name, is_nullable, column_default) "
+        "FROM information_schema.columns WHERE table_schema = 'public'",
+    ):
+        table, column, is_nullable, *default = line.split("|", 3)
+        if table not in COLUMNS:
+            continue
+        if is_nullable == "YES":
+            nullable.add(f"{table}.{column}")
+        if default:
+            defaults[f"{table}.{column}"] = default[0]
+    assert nullable == NULLABLE
+    assert defaults == DEFAULTS
+
+
 def test_hnsw_and_gin_indexes(database: str) -> None:
     assert _scalars_sync(
         database,
@@ -500,6 +645,10 @@ def test_hnsw_and_gin_indexes(database: str) -> None:
 
 async def test_bitemporal_constraints(conn: asyncpg.Connection) -> None:
     ids = await _seed_tenant(conn, "a")
+    # A second tenant with the same ids and a second document: every key is scoped by both.
+    twin = await _seed_tenant(conn, "twin", same_ids=ids)
+    other_document = _row("documents", ids)
+    await _insert(conn, "documents", other_document)
 
     # document_versions: no two current, published versions of a document overlap.
     exclusion = asyncpg.ExclusionViolationError
@@ -520,6 +669,11 @@ async def test_bitemporal_constraints(conn: asyncpg.Connection) -> None:
     closed = overlap | {"version_id": uuid.uuid4(), "version_key": "old", "system_range": CLOSED}
     await _insert(conn, "document_versions", closed)
 
+    # Another document or tenant may hold the same range and the same idem key.
+    for scope in ({"doc_id": other_document["id"]}, {"tenant_id": twin["tenant"]}):
+        row = first | {"version_id": uuid.uuid4()} | scope
+        await _insert(conn, "document_versions", row)
+
     # Same (doc_id, version_key, bronze_sha256) again, on a range that does not overlap.
     again = first | {"version_id": uuid.uuid4(), "valid_range": _years(2030, 2031)}
     await _rejects(
@@ -529,6 +683,18 @@ async def test_bitemporal_constraints(conn: asyncpg.Connection) -> None:
         "document_versions",
         again,
     )
+    # The same version_key with other bytes is another key, and so is the old key once its row
+    # is no longer current.
+    other_bytes = {"version_id": uuid.uuid4(), "bronze_sha256": "c" * 64}
+    await _insert(
+        conn, "document_versions", again | other_bytes | {"valid_range": _years(2032, 2033)}
+    )
+    await conn.execute(
+        "UPDATE document_versions SET system_range = $1 WHERE version_id = $2",
+        CLOSED,
+        first["version_id"],
+    )
+    await _insert(conn, "document_versions", again)
 
     # chunks: text A, then B, then A again is three rows, two of them with the hash of A.
     a_first = _row("chunks", ids) | {"section_path": "275.1"}
@@ -545,29 +711,34 @@ async def test_bitemporal_constraints(conn: asyncpg.Connection) -> None:
         )
         == 2
     )
+    # The same text over the same range at another position, document or tenant.
+    for scope in (
+        {"chunk_index": 1},
+        {"section_path": "275.9"},
+        {"document_id": other_document["id"]},
+        {"tenant_id": twin["tenant"]},
+    ):
+        await _insert(conn, "chunks", a_first | {"id": uuid.uuid4()} | scope)
     overlapping = a_first | {"id": uuid.uuid4(), "chunk_hash": "c" * 64}
     await _rejects(conn, exclusion, "chunks_no_overlap", "chunks", overlapping)
 
-    # Identity holds for closed rows too, where the exclusion does not apply.
-    same_identity = a_first | {"id": uuid.uuid4(), "system_range": CLOSED}
-    await _rejects(conn, asyncpg.UniqueViolationError, "chunks_identity", "chunks", same_identity)
-    unbounded = same_identity | {
-        "section_path": "275.2",
-        "valid_range": asyncpg.Range(None, date(2020, 1, 1)),
-    }
-    await _insert(conn, "chunks", unbounded)
-    await _rejects(
-        conn,
-        asyncpg.UniqueViolationError,
-        "chunks_identity",
-        "chunks",
-        unbounded | {"id": uuid.uuid4()},
-    )
+    # An identical current row is rejected. The exclusion covers it too, so either may report it;
+    # test_keys_checks_and_defaults pins the identity index itself.
+    with pytest.raises((asyncpg.UniqueViolationError, exclusion)) as duplicate:
+        await _insert(conn, "chunks", a_first | {"id": uuid.uuid4()})
+    assert duplicate.value.constraint_name in {"chunks_identity", "chunks_no_overlap"}
 
-    # A parent at the same position (its own text, so its own hash) and a new embedding
-    # generation are other identities.
-    parent = {"id": uuid.uuid4(), "kind": "parent", "parent_id": None, "chunk_hash": "d" * 64}
+    # A parent and its only child may hold the same text at the same position.
+    parent = {"id": uuid.uuid4(), "kind": "parent", "parent_id": None}
     await _insert(conn, "chunks", a_first | parent)
+
+    # Closed rows are history: the same hash and valid_from come back, closed or current.
+    for _ in range(2):
+        await _insert(conn, "chunks", a_first | {"id": uuid.uuid4(), "system_range": CLOSED})
+    await conn.execute("UPDATE chunks SET system_range = $1 WHERE section_path = '275.1'", CLOSED)
+    await _insert(conn, "chunks", a_first | {"id": uuid.uuid4()})
+
+    # A new embedding generation is another identity.
     await _insert(
         conn,
         "embedding_generations",
@@ -648,6 +819,9 @@ def test_migration_roundtrip(
     _alembic(database, "downgrade", "0001")
     assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == ["0001"]
     assert _dump(database) == _dump(baseline)
+    assert _scalars_sync(
+        database, "SELECT extname FROM pg_extension WHERE extname = 'btree_gist'"
+    ) == ["btree_gist"]
 
     # A v2 row written at the baseline is still there, under the new name, after the upgrade.
     _execute(

@@ -143,7 +143,8 @@ def _alembic(database: str, *args: str) -> None:
 
 
 def _dump(database: str) -> str:
-    """Schema-only dump without the alembic bookkeeping table or per-run `\\restrict` tokens."""
+    """Schema-only dump without the alembic bookkeeping table, per-run `\\restrict` tokens or
+    btree_gist, which 0002 creates and its downgrade leaves in place."""
     result = subprocess.run(
         [
             "pg_dump",
@@ -151,6 +152,7 @@ def _dump(database: str) -> str:
             "--no-owner",
             "--no-privileges",
             "--exclude-table=alembic_version",
+            "--exclude-extension=btree_gist",
         ],
         env={**os.environ, **_pg_env(database)},
         capture_output=True,

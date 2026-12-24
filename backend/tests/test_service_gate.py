@@ -38,7 +38,7 @@ FORMER_REQUIRES_DB = {
 ADDED_INTEGRATION = {
     "integration/test_kafka_reachable.py": 1,
     "helpers/test_race_harness.py": 1,
-    "integration/test_v3_schema.py": 5,
+    "integration/test_v3_schema.py": 6,
 }
 # Marked `compose_only` (E0-T15): selected only with KAFKA_COMPOSE=1, deselected (not skipped) else.
 COMPOSE_ONLY_INTEGRATION = {"integration/test_kafka_stopped_fixture.py": 2}
