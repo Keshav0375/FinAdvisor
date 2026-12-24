@@ -14,7 +14,7 @@ Making these jobs required checks is a branch-protection setting on GitHub, not 
 | --- | --- |
 | `backend-static` | `poetry check --lock`, `poetry install --with dev` from `backend/poetry.lock`, `ruff check`, `ruff format --check`, `mypy src/`, `python -m src.model_lifecycle` (E0-T4, default env), the ADR-005 gateway policy check in `scripts/` (E0-T6), then `python -m unittest discover -s tests/ci` (the tests of the CI scripts and of this workflow) |
 | `backend-unit` | same install, `pytest -m "not integration"` |
-| `backend-integration` | service containers `pgvector/pgvector:0.8.5-pg16` and `apache/kafka:4.4.0` (health checks, so the job waits for healthy), `postgresql-client-16`, `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh` |
+| `backend-integration` | service containers `pgvector/pgvector:0.8.5-pg17` and `apache/kafka:4.4.0` (health checks, so the job waits for healthy), `postgresql-client-17` (from the PostgreSQL apt repository), `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh` |
 | `compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
 | `pip-audit` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
 | `gitleaks` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
@@ -63,7 +63,7 @@ Run on 2026-12-20, draft pull requests #453 to #456, all closed after the runs.
 ## Scripts
 
 - `scripts/check_pg_major.sh` reads the expected PostgreSQL major from `ci/pg_major` (the one file
-  that holds it, value `16`, the Cloud SQL major, ADR-027), fails unless the service container's
+  that holds it, value `17`, the RDS major, ADR-040), fails unless the service container's
   `SHOW server_version_num` major matches, and fails unless `docker-compose.yml` and the workflow
   name the same pgvector image ending in `-pg<major>`. Exit 1 = wrong major or image, 2 = cannot
   check. Bumping the major is a change to `ci/pg_major`, the compose image and the workflow image
@@ -87,11 +87,11 @@ the run link in the table below, then delete the branch. Nothing is merged.
 | unit test | add a test that asserts `False` | `backend-unit` red |
 | integration test | add an `integration` test that asserts `False` | `backend-integration` red |
 | retired model id | add `LLM_MODEL_ANSWER: claude-sonnet-4-20250514` to the `backend-static` job `env` | `backend-static` red at the model-id step; green with the default |
-| PG major | change the postgres service image to `pgvector/pgvector:0.8.5-pg18` | `backend-integration` red at `check_pg_major.sh`; green on `-pg16` |
+| PG major | change the postgres service image to `pgvector/pgvector:0.8.5-pg18` | `backend-integration` red at `check_pg_major.sh`; green on `-pg17` |
 
 ### Results
 
-Run on 2026-12-20 from commit `dcee150`, one draft pull request per control, all closed without a merge.
+Run on 2026-12-20 (PostgreSQL 16 was the major then) from commit `dcee150`, one draft pull request per control, all closed without a merge.
 The green run with the defaults is in [PR gate time](#pr-gate-time).
 
 | Control | Run | Result |

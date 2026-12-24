@@ -34,7 +34,7 @@ x-backend-env: &backend-env
 
 services:
   postgres:
-    image: pgvector/pgvector:0.8.5-pg16
+    image: pgvector/pgvector:0.8.5-pg17
     environment:
       POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
       POSTGRES_USER: ${DB_USER:?set DB_USER in .env}

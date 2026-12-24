@@ -127,7 +127,7 @@ jobs:
     # (tests/ci/test_ci_workflow.py checks that they match).
     services:
       postgres:
-        image: pgvector/pgvector:0.8.5-pg16
+        image: pgvector/pgvector:0.8.5-pg17
         env:
           POSTGRES_DB: finadvisor_test
           POSTGRES_USER: ci_test
@@ -196,15 +196,20 @@ jobs:
       - name: Install dependencies from backend/poetry.lock
         run: poetry install --with dev --no-interaction
 
-      - name: Install PostgreSQL 16 client (psql, pg_dump)
-        # Same major as the Cloud SQL instance and the service container (ADR-027).
+      - name: Install PostgreSQL 17 client (psql, pg_dump)
+        # Same major as RDS and the service container (ci/pg_major). Ubuntu 24.04 ships only 16, so
+        # it comes from the PostgreSQL apt repository; the bin path goes first so that pg_wrapper
+        # cannot pick the runner's own 16 client.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-16
-          psql --version
-          pg_dump --version
+          sudo apt-get install -y --no-install-recommends postgresql-common ca-certificates
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/17/bin/psql --version
+          /usr/lib/postgresql/17/bin/pg_dump --version
 
-      - name: Postgres major matches Cloud SQL (ci/pg_major)
+      - name: Postgres major matches RDS (ci/pg_major)
         working-directory: .
         run: bash scripts/check_pg_major.sh
 

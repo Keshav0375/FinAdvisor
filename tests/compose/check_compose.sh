@@ -53,7 +53,7 @@ echo "ok: missing DB_PASSWORD fails with a message"
 
 # AC4: pinned images, none of the removed ones.
 images="$(compose config | grep -E 'image:')"
-echo "$images" | grep -q 'pgvector/pgvector:0.8.5-pg16' || fail "pgvector pin missing"
+echo "$images" | grep -q 'pgvector/pgvector:0.8.5-pg17' || fail "pgvector pin missing"
 echo "$images" | grep -q 'apache/kafka:4.4.0' || fail "kafka pin missing"
 if echo "$images" | grep -Eqi 'redis|langfuse|litellm|kong'; then fail "removed image present: $images"; fi
 echo "ok: images pinned, no redis/langfuse/litellm/kong"
@@ -101,7 +101,7 @@ for port in 5432 8000 9092; do
 done
 echo "ok: stray listeners on 5432, 8000, 9092"
 
-# AC1, AC5: everything healthy, migrate exited 0, schema at 0001, probes answer.
+# AC1, AC5: everything healthy, migrate exited 0, schema at head, probes answer.
 compose up -d --wait --wait-timeout "$WAIT_TIMEOUT_S" || fail "up --wait failed with stray listeners"
 states="$(compose ps -a --format json)"
 printf '%s\n' "$states" | check_states || fail "service states wrong: $(printf '%s\n' "$states" | check_states 2>&1 || true)"
@@ -111,10 +111,10 @@ echo "ok: stray listeners untouched"
 
 check_db_name="$(sed -n -e 's/^DB_NAME=//p' "$ENV_FILE" | tail -n 1)"
 version="$(compose exec -T postgres psql -U "$CHECK_DB_USER" -d "$check_db_name" -tAc "select version_num from alembic_version")"
-[ "$version" = "0001" ] || fail "alembic_version is '$version'"
+[ "$version" = "0002" ] || fail "alembic_version is '$version'"
 curl -fsS "http://127.0.0.1:38000/healthz" >/dev/null || fail "/healthz"
 curl -fsS "http://127.0.0.1:38000/readyz" >/dev/null || fail "/readyz"
-echo "ok: alembic 0001, /healthz and /readyz 200"
+echo "ok: alembic 0002, /healthz and /readyz 200"
 
 # A second project on other ports runs side by side.
 sed -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=45432/' \

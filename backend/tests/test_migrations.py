@@ -1,8 +1,8 @@
-"""Integration tests for the Alembic baseline against a real Postgres.
+"""Integration tests for the Alembic baseline and `jobs migrate` against a real Postgres.
 
-Run against pgvector/pgvector:0.8.5-pg16 (what Cloud SQL and CI pin): `make test-integration`, or
-point DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD at a running server and run
-`pytest -m integration tests/test_migrations.py`.
+Run against pgvector/pgvector:0.8.5-pg17 (the RDS major, and what CI pins):
+`make test-integration`, or point DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD at a running
+server and run `pytest -m integration tests/test_migrations.py`.
 Each test builds its own throwaway databases on that server and drops them afterwards.
 Skipped when the database is unreachable or psql/pg_dump are missing; with REQUIRE_SERVICES=1
 either one fails the test.
@@ -32,6 +32,7 @@ from tests.conftest import TEST_DATABASE_URL, TEST_ENV, require_service
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = BACKEND_DIR / "db" / "schema.sql"
 CLI_TIMEOUT_S = 120
+HEAD = "0002"
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("postgres_available", "pg_tools")]
 
@@ -136,8 +137,14 @@ def _migrate(database: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _alembic(database: str, *args: str) -> None:
+    result = _run([sys.executable, "-m", "alembic", *args], _settings_env(database))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def _dump(database: str) -> str:
-    """Schema-only dump without the alembic bookkeeping table or per-run `\\restrict` tokens."""
+    """Schema-only dump without the alembic bookkeeping table, per-run `\\restrict` tokens or
+    btree_gist, which 0002 creates and its downgrade leaves in place."""
     result = subprocess.run(
         [
             "pg_dump",
@@ -145,6 +152,7 @@ def _dump(database: str) -> str:
             "--no-owner",
             "--no-privileges",
             "--exclude-table=alembic_version",
+            "--exclude-extension=btree_gist",
         ],
         env={**os.environ, **_pg_env(database)},
         capture_output=True,
@@ -155,18 +163,18 @@ def _dump(database: str) -> str:
     return re.sub(r"^\\(un)?restrict .*\n", "", result.stdout, flags=re.MULTILINE)
 
 
-def test_migrate_on_empty_database_reaches_0001_and_is_idempotent(
+def test_migrate_on_empty_database_reaches_head_and_is_idempotent(
     new_database: Callable[[], str],
 ) -> None:
     database = new_database()
     first = _migrate(database)
     assert first.returncode == 0, first.stdout + first.stderr
-    assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == ["0001"]
+    assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == [HEAD]
     dump_after_first = _dump(database)
 
     second = _migrate(database)
     assert second.returncode == 0, second.stdout + second.stderr
-    assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == ["0001"]
+    assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == [HEAD]
     assert _dump(database) == dump_after_first
 
 
@@ -178,8 +186,7 @@ def test_migrated_schema_is_identical_to_schema_sql(new_database: Callable[[], s
     )
     assert loaded.returncode == 0, loaded.stderr
     database_b = new_database()
-    migrated = _migrate(database_b)
-    assert migrated.returncode == 0, migrated.stdout + migrated.stderr
+    _alembic(database_b, "upgrade", "0001")
 
     dump_a, dump_b = _dump(database_a), _dump(database_b)
     assert "CREATE TABLE public.chunks" in dump_a
@@ -225,12 +232,14 @@ def test_stamp_then_migrate_adopts_a_schema_sql_database(
     _load_schema_sql(database)
     dump_before = _dump(database)
 
-    stamped = _run([sys.executable, "-m", "alembic", "stamp", "0001"], _settings_env(database))
-    assert stamped.returncode == 0, stamped.stdout + stamped.stderr
+    _alembic(database, "stamp", "0001")
+    _alembic(database, "upgrade", "0001")
+    assert _dump(database) == dump_before
 
     migrated = _migrate(database)
     assert migrated.returncode == 0, migrated.stdout + migrated.stderr
-    assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == ["0001"]
+    assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == [HEAD]
+    _alembic(database, "downgrade", "0001")
     assert _dump(database) == dump_before
 
 
@@ -241,10 +250,7 @@ def test_downgrade_to_base_leaves_only_alembic_version(new_database: Callable[[]
     tables_sql = "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1"
     assert "chunks" in _scalars_sync(database, tables_sql)
 
-    downgraded = _run(
-        [sys.executable, "-m", "alembic", "downgrade", "base"], _settings_env(database)
-    )
-    assert downgraded.returncode == 0, downgraded.stdout + downgraded.stderr
+    _alembic(database, "downgrade", "base")
     assert _scalars_sync(database, tables_sql) == ["alembic_version"]
     roles = _scalars_sync(
         database, "SELECT rolname FROM pg_roles WHERE rolname LIKE 'finadvisor_%'"

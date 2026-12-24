@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fails unless the Postgres under test runs the major in ci/pg_major (ADR-027: the Cloud SQL major,
-# PostgreSQL 16; PG18 is rejected) and the compose file and the CI workflow use one and the same
+# Fails unless the Postgres under test runs the major in ci/pg_major (the RDS major, PostgreSQL 17,
+# ADR-040; any other major is rejected) and the compose file and the CI workflow use one and the same
 # pgvector image built for that major.
 #
 # Connection: libpq variables (PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE); each falls back to
