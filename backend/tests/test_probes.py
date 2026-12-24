@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from src.api import probes
 from src.api.probes import ReadinessCache
 from src.config import Settings
+from src.db.rls import UnsafeRoleError
 from src.main import create_app, lifespan
 
 DB_HOST = "db.test.invalid"
@@ -138,6 +139,19 @@ async def test_readyz_db_error_leaks_nothing(client_for: Any) -> None:
     assert DB_HOST not in response.text
     assert SECRET_MARKER not in response.text
     assert "could not connect" not in response.text
+
+
+async def test_readyz_503_for_an_unsafe_database_role(
+    client_for: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(session: Any) -> None:
+        raise UnsafeRoleError("role is superuser")
+
+    monkeypatch.setattr(probes, "assert_role_safe", refuse)
+    client, _ = client_for()
+    response = await client.get("/readyz")
+    assert response.status_code == 503
+    assert response.json()["checks"]["db"] == "fail"
 
 
 async def test_readyz_db_timeout_fails_fast(

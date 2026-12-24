@@ -104,6 +104,63 @@ async def test_cross_user_read(
             assert await _count(db, "messages", own["tenant"]) == 0
 
 
+async def test_cross_user_write(conn: asyncpg.Connection, world: World) -> None:
+    """One advisor cannot write as, to or about another advisor of the same tenant."""
+    a = world.a
+    other = row_for("users", a)
+    await _insert(conn, "users", other)
+    theirs = {**a, "user": other["id"]}
+    mine = {**a, "user": other["id"], "conversation": uuid.uuid4()}
+    async with session(world.database, "fa_app") as db:
+        async with principal(db, a["tenant"], a["user"]):
+            for table in ("conversations", "turn_events", "feedback"):
+                await violates_rls(db, *insert_sql(table, row_for(table, theirs)))
+            await violates_rls(db, "UPDATE conversations SET user_id = $1", other["id"])
+        async with principal(db, a["tenant"], other["id"]):
+            await db.execute(
+                *insert_sql(
+                    "conversations", {**row_for("conversations", mine), "id": mine["conversation"]}
+                )
+            )
+            # a's conversation and message are invisible to this user.
+            await violates_rls(db, *insert_sql("messages", row_for("messages", theirs)))
+            await violates_rls(db, *insert_sql("feedback", row_for("feedback", theirs)))
+
+
+async def test_each_role_can_do_its_own_work(world: World) -> None:
+    """The policies refuse others without locking the owner of the work out."""
+    a, public = world.a, world.public
+    ledger = (
+        "INSERT INTO llm_ledger (id, provider, model, tokens_in, tokens_out, cost_usd) "
+        "VALUES ($1, 'p', 'm', 1, 1, 0.5)"
+    )
+    async with session(world.database, "fa_app") as db, principal(db, a["tenant"], a["user"]):
+        for table in (*SUBJECT_TABLES, "answer_cache", "outbox"):
+            await db.execute(*insert_sql(table, row_for(table, a)))
+        await db.execute(ledger, uuid.uuid4())
+        assert await db.fetchval("SELECT sum(cost_usd) FROM llm_ledger") > 0
+        await db.execute(
+            "INSERT INTO langfuse_usage (month, units) VALUES ('2026-12-01', 1) "
+            "ON CONFLICT (month) DO UPDATE SET units = langfuse_usage.units + 1"
+        )
+    async with session(world.database, "fa_worker") as db:
+        for ids in (a, public):
+            async with principal(db, ids["tenant"]):
+                for table in ("documents", "document_versions", "chunks", "eval_scores"):
+                    row = row_for(table, ids)
+                    if table == "document_versions":
+                        document = row_for("documents", ids)
+                        await db.execute(*insert_sql("documents", document))
+                        row = row_for(table, {**ids, "document": document["id"]})
+                    await db.execute(*insert_sql(table, row))
+                for table in ("erasure_ledger", "erasure_proof"):
+                    await db.execute(*insert_sql(table, row_for(table, ids)))
+                assert await db.execute("UPDATE tenants SET corpus_epoch = 5") == "UPDATE 1"
+        async with principal(db, a["tenant"]):
+            status = await db.execute("UPDATE embedding_generations SET status = 'active'")
+            assert status == "UPDATE 1"
+
+
 @pytest.mark.parametrize("role", APP_ROLES)
 async def test_cross_tenant_insert(
     conn: asyncpg.Connection,
@@ -254,11 +311,10 @@ async def test_fk_existence_probe_worker(
             assert errors[0] == errors[1], table
 
 
-async def test_tier_and_jurisdiction(
-    conn: asyncpg.Connection,
-    world: World,
-) -> None:
-    for ids in (world.a, world.public):
+@pytest.mark.parametrize("role", ["fa_app", "fa_eval"])
+async def test_tier_and_jurisdiction(conn: asyncpg.Connection, world: World, role: str) -> None:
+    own = _principal_ids(world, role)
+    for ids in (own, world.public):
         for tier, jurisdiction in ((2, "US"), (1, "EU")):
             document = {**row_for("documents", ids), "tier_required": tier}
             document["jurisdiction"] = jurisdiction
@@ -269,15 +325,15 @@ async def test_tier_and_jurisdiction(
             await _insert(conn, "chunks", {**chunk, "parent_id": None, "kind": "parent"})
 
     hidden = "tier_required = 2 OR jurisdiction = 'EU'"
-    async with session(world.database, "fa_app") as db:
-        for tenant in (world.a["tenant"], world.public["tenant"]):
-            async with principal(db, world.a["tenant"], tier=1, jurisdictions="US"):
+    async with session(world.database, role) as db:
+        for tenant in (own["tenant"], world.public["tenant"]):
+            async with principal(db, own["tenant"], tier=1, jurisdictions="US"):
                 for table in ("chunks", "documents"):
                     query = f"SELECT count(*) FROM {table} WHERE tenant_id = $1"
                     assert await db.fetchval(f"{query} AND ({hidden})", tenant) == 0, table
                     assert await db.fetchval(query, tenant) == 1, table
                 assert await _count(db, "document_versions", tenant) == 1
-            async with principal(db, world.a["tenant"], tier=2, jurisdictions="US,EU"):
+            async with principal(db, own["tenant"], tier=2, jurisdictions="US,EU"):
                 assert await _count(db, "chunks", tenant) == 3
 
 

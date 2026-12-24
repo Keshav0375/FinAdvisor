@@ -6,7 +6,9 @@ import base64
 import importlib.util
 
 import pytest
+from pydantic import ValidationError
 
+from src.config import Settings
 from src.db.rls import ROLES, scram_verifier
 from tests.conftest import BACKEND_DIR
 
@@ -52,3 +54,9 @@ def test_migration_names_the_missing_password_variables(monkeypatch: pytest.Monk
         _migration()._role_passwords()
     assert "FA_APP_PASSWORD, FA_WORKER_PASSWORD, FA_EVAL_PASSWORD" in str(raised.value)
     assert "FA_OWNER_PASSWORD" not in str(raised.value)
+
+
+def test_settings_refuse_a_placeholder_role_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FA_APP_PASSWORD", "REPLACE_ME")
+    with pytest.raises(ValidationError, match="FA_APP_PASSWORD"):
+        Settings()  # type: ignore[call-arg]
