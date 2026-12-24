@@ -21,6 +21,9 @@ google-cloud-dlp = ">=3.0.0"
 pgvector = ">=0.3.0"
 # Cognito token verification (backend/src/auth); exact pin: its past CVEs were in PyJWKClient.
 pyjwt = {version = "2.15.1", extras = ["crypto"]}
+# Voyage is called over its REST API: the voyageai package needs pillow (CVE-2026-137940, no fix).
+httpx = "0.28.1"
+boto3 = "1.45.8"
 # SQLAlchemy asyncio needs it; declared so Poetry also installs it on Apple Silicon (arm64).
 greenlet = "3.5.0"
 
@@ -29,10 +32,10 @@ pytest = ">=8.0.0"
 pytest-asyncio = ">=0.24.0"
 ruff = ">=0.7.0"
 mypy = ">=1.11.0"
-httpx = ">=0.27.0"
 pytest-cov = "7.1.0"
 confluent-kafka = "2.16.1"
 respx = "0.23.1"
+moto = {version = "5.2.7", extras = ["s3"]}
 
 [build-system]
 requires = ["poetry-core==2.1.2"]
@@ -53,6 +56,8 @@ module = [
     "jose.*",
     "sse_starlette.*",
     "pgvector.*",
+    "boto3.*",
+    "botocore.*",
 ]
 ignore_missing_imports = true
 

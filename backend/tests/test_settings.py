@@ -249,6 +249,48 @@ class TestBootFailure:
                 assert value not in result.stderr
 
 
+def test_voyage_key_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every .env.example key is read by config.py or is a compose host port (E0-T16 rule)."""
+    example = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8")
+    keys = [
+        line.split("=", 1)[0] for line in example.splitlines() if "=" in line and line[0] != "#"
+    ]
+    read = {str(field.validation_alias) for field in Settings.model_fields.values()}
+    assert [key for key in keys if key not in read and not key.endswith("_HOST_PORT")] == []
+    assert {"VOYAGE_API_KEY", "EMBED_MODEL", "EMBED_DIM", "PERSIST_BUCKET"} <= set(keys)
+
+    assert build().voyage_api_key is None  # optional: boot needs no Voyage key
+    monkeypatch.setenv("VOYAGE_API_KEY", "unit-voyage-key")
+    settings = build()
+    assert settings.voyage_api_key is not None
+    assert settings.voyage_api_key.get_secret_value() == "unit-voyage-key"
+    assert "unit-voyage-key" not in repr(settings)
+
+
+@pytest.mark.parametrize("value", ["REPLACE_ME", " changeme ", "", "  "])
+def test_unfilled_optional_keys_read_as_unset(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", value)
+    monkeypatch.setenv("PERSIST_BUCKET", value)
+    settings = build()
+    assert settings.voyage_api_key is None and settings.persist_bucket is None
+
+
+@pytest.mark.parametrize("value", ["key\nsecond-line", "kéy-value"])
+def test_bad_voyage_key_rejected(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", value)
+    with pytest.raises(ValidationError) as exc:
+        build()
+    assert "VOYAGE_API_KEY" in str(exc.value)
+    assert "second-line" not in str(exc.value) and "kéy" not in str(exc.value)
+
+
+def test_voyage_base_url_must_be_https(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VOYAGE_BASE_URL", "http://voyage.example.com/v1")
+    with pytest.raises(ValidationError) as exc:
+        build()
+    assert "VOYAGE_BASE_URL" in str(exc.value)
+
+
 class TestEngine:
     def test_engine_uses_pool_size_and_statement_timeout(self) -> None:
         from src.db.session import build_engine
