@@ -26,9 +26,6 @@ from src.db.rls import PUBLIC_TENANT_ID
 # The fixed gate of arch 5.14 ("recall@10 within 2 points"), not a tunable knob.
 MAX_RECALL_DROP_POINTS = 2.0
 
-# While the owner step waits for its ACCESS EXCLUSIVE lock, every later flip queues behind it.
-OWNER_LOCK_TIMEOUT_MS = 2000
-
 _MODEL_ID = re.compile(r"[A-Za-z0-9._-]+")
 
 _LOCK = text(
@@ -73,12 +70,13 @@ def _index_name(gen: int) -> str:
     return f"chunks_embedding_gen{gen}_hnsw"
 
 
-def owner_sql(gen: int, model_id: str, dim: int) -> tuple[str, str]:
+def owner_sql(gen: int, model_id: str, dim: int, *, lock_timeout_ms: int = 2000) -> tuple[str, str]:
     """The two owner steps of a new generation: (register the row, build its partial HNSW index).
 
     fa_worker may do neither. Run each as its own command as fa_owner, outside a transaction.
     The first lifts FORCE RLS inside its own transaction, because no policy lets the owner insert.
-    It gives up after OWNER_LOCK_TIMEOUT_MS if the table is busy: ROLLBACK, then rerun.
+    It gives up after `lock_timeout_ms` if the table is busy: ROLLBACK, then rerun. Keep it short:
+    while it waits for its ACCESS EXCLUSIVE lock, every later flip queues behind it.
     The second is CONCURRENTLY, so ingest goes on; if it fails, drop the invalid index and rerun.
     """
     # The values are inlined, so each is checked here.
@@ -88,9 +86,11 @@ def owner_sql(gen: int, model_id: str, dim: int) -> tuple[str, str]:
         raise GenerationError("dim must be a positive integer")
     if not _MODEL_ID.fullmatch(model_id):
         raise GenerationError("malformed model id")
+    if type(lock_timeout_ms) is not int or lock_timeout_ms <= 0:
+        raise GenerationError("lock_timeout_ms must be a positive integer")
     register = (
         "BEGIN; "
-        f"SET LOCAL lock_timeout = '{OWNER_LOCK_TIMEOUT_MS}ms'; "
+        f"SET LOCAL lock_timeout = '{lock_timeout_ms}ms'; "
         "ALTER TABLE embedding_generations NO FORCE ROW LEVEL SECURITY; "
         "INSERT INTO embedding_generations (gen, model_id, dim, status) "
         f"VALUES ({gen}, '{model_id}', {dim}, 'building'); "

@@ -26,6 +26,17 @@ def test_owner_sql_refuses(gen: Any, model_id: str, dim: Any) -> None:
         owner_sql(gen, model_id, dim)
 
 
+@pytest.mark.parametrize("lock_timeout_ms", [0, -1, True, "2000", "1ms'; DROP TABLE chunks; --"])
+def test_owner_sql_refuses_a_bad_lock_timeout(lock_timeout_ms: Any) -> None:
+    with pytest.raises(GenerationError):
+        owner_sql(2, "voyage-4", 1024, lock_timeout_ms=lock_timeout_ms)
+
+
+def test_owner_sql_takes_a_lock_timeout() -> None:
+    register, _ = owner_sql(2, "voyage-4", 1024, lock_timeout_ms=500)
+    assert "SET LOCAL lock_timeout = '500ms'; " in register
+
+
 def test_owner_sql_inlines_the_checked_values() -> None:
     register, index = owner_sql(7, "voyage-4", 1024)
     assert "VALUES (7, 'voyage-4', 1024, 'building')" in register

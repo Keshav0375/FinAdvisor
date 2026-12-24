@@ -111,10 +111,10 @@ echo "ok: stray listeners untouched"
 
 check_db_name="$(sed -n -e 's/^DB_NAME=//p' "$ENV_FILE" | tail -n 1)"
 version="$(compose exec -T postgres psql -U "$CHECK_DB_USER" -d "$check_db_name" -tAc "select version_num from alembic_version")"
-[ "$version" = "0004" ] || fail "alembic_version is '$version'"
+[ "$version" = "0005" ] || fail "alembic_version is '$version'"
 curl -fsS "http://127.0.0.1:38000/healthz" >/dev/null || fail "/healthz"
 curl -fsS "http://127.0.0.1:38000/readyz" >/dev/null || fail "/readyz"
-echo "ok: alembic 0004, /healthz and /readyz 200"
+echo "ok: alembic 0005, /healthz and /readyz 200"
 
 # A second project on other ports runs side by side.
 sed -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=45432/' \
