@@ -30,7 +30,7 @@ docker compose up -d --wait     postgres (pgvector, PostgreSQL 17), kafka, migra
 Prerequisites: Python 3.12, Poetry 2.1, Docker Desktop running.
 
 ```bash
-cp .env.example .env            # fill ANTHROPIC_API_KEY and the DB_* values (demo values are fine locally)
+cp .env.example .env            # fill ANTHROPIC_API_KEY, DB_* and FA_*_PASSWORD (demo values are fine locally)
 docker compose up -d --wait     # postgres, kafka, migrate, api
 curl localhost:8000/healthz     # 200
 curl localhost:8000/readyz      # 200 once the database answers
@@ -58,7 +58,12 @@ python -m src.entrypoint jobs migrate   # alembic upgrade head on the configured
 
 `jobs migrate` brings the database to the newest revision; run it before the first `api`. Revision
 `0001` is the v2 schema of `backend/db/schema.sql`; `0002` adds the v3 tables and renames the v2
-`documents` and `chunks` to `v2_documents` and `v2_chunks`, keeping their rows. Any other command exits 2 with usage. Migrations live in
+`documents` and `chunks` to `v2_documents` and `v2_chunks`, keeping their rows; `0003` creates the
+roles `fa_owner`, `fa_app`, `fa_worker` and `fa_eval` (passwords from `FA_*_PASSWORD`), forces
+row-level security on every table and hands the tables to `fa_owner`. Run it the first time as a
+superuser, or as the database owner with `CREATEROLE` (RDS; `vector` installed). The api refuses a
+role that is a superuser, an owner, has `BYPASSRLS`, `REPLICATION`, `CREATEROLE` or `CREATEDB`, or is
+a member of any role: compose runs it as `fa_app`, and outside compose set `DB_USER=fa_app`. Any other command exits 2 with usage. Migrations live in
 `backend/migrations/`; the database URL is never in `alembic.ini`, it comes from the settings.
 Compose runs `migrate` on the runtime image after Postgres is healthy, and `api` starts only
 once it exited 0.

@@ -168,6 +168,10 @@ jobs:
       DB_NAME: finadvisor_test
       DB_USER: ci_test
       DB_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      FA_OWNER_PASSWORD: ci-owner-${{ github.run_id }}-${{ github.run_attempt }}
+      FA_APP_PASSWORD: ci-app-${{ github.run_id }}-${{ github.run_attempt }}
+      FA_WORKER_PASSWORD: ci-worker-${{ github.run_id }}-${{ github.run_attempt }}
+      FA_EVAL_PASSWORD: ci-eval-${{ github.run_id }}-${{ github.run_attempt }}
       DB_POOL_SIZE: "5"
       DB_STATEMENT_TIMEOUT_MS: "30000"
       ANTHROPIC_API_KEY: ci-unused-anthropic-key
@@ -252,6 +256,10 @@ jobs:
         env:
           DB_USER: ci_user
           DB_PASSWORD: ci-unused-db-pass
+          FA_OWNER_PASSWORD: ci-unused-owner-pass
+          FA_APP_PASSWORD: ci-unused-app-pass
+          FA_WORKER_PASSWORD: ci-unused-worker-pass
+          FA_EVAL_PASSWORD: ci-unused-eval-pass
           ANTHROPIC_API_KEY: ci-unused-anthropic-key
 
   pip-audit:

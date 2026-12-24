@@ -50,6 +50,10 @@ test-integration: export DB_PORT = $(call dotenv,DB_PORT)
 test-integration: export DB_NAME = $(call dotenv,DB_NAME)
 test-integration: export DB_USER = $(call dotenv,DB_USER)
 test-integration: export DB_PASSWORD = $(call dotenv,DB_PASSWORD)
+test-integration: export FA_OWNER_PASSWORD = $(call dotenv,FA_OWNER_PASSWORD)
+test-integration: export FA_APP_PASSWORD = $(call dotenv,FA_APP_PASSWORD)
+test-integration: export FA_WORKER_PASSWORD = $(call dotenv,FA_WORKER_PASSWORD)
+test-integration: export FA_EVAL_PASSWORD = $(call dotenv,FA_EVAL_PASSWORD)
 test-integration: export KAFKA_BOOTSTRAP = localhost:$(or $(call dotenv,KAFKA_HOST_PORT),9092)
 test-integration:
 	@test -f $(ENV_FILE) || { echo "$(ENV_FILE) not found" >&2; exit 1; }

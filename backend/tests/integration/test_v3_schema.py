@@ -482,11 +482,15 @@ def _row(table: str, ids: dict[str, uuid.UUID]) -> dict[str, Any]:
 
 
 async def _seed_tenant(
-    conn: asyncpg.Connection, slug: str, same_ids: dict[str, uuid.UUID] | None = None
+    conn: asyncpg.Connection,
+    slug: str,
+    same_ids: dict[str, uuid.UUID] | None = None,
+    tenant_id: uuid.UUID | None = None,
+    kind: str = "firm",
 ) -> dict[str, uuid.UUID]:
     """One tenant with one parent row of each kind, under the ids of `same_ids` when given."""
-    ids = {"tenant": uuid.uuid4()}
-    await _insert(conn, "tenants", {"id": ids["tenant"], "slug": slug, "kind": "firm"})
+    ids = {"tenant": tenant_id or uuid.uuid4()}
+    await _insert(conn, "tenants", {"id": ids["tenant"], "slug": slug, "kind": kind})
     for name, table, key in (
         ("user", "users", "id"),
         ("document", "documents", "id"),

@@ -125,7 +125,9 @@ docker exec "$PG_CONTAINER" psql -U postgres -c 'CREATE DATABASE finadvisor_chec
 pg_port="$(docker port "$PG_CONTAINER" 5432/tcp | head -n 1 | sed 's/.*://')"
 migrate_env=(-e DB_HOST=host.docker.internal -e "DB_PORT=$pg_port" -e DB_NAME=finadvisor_check
   -e DB_USER=postgres -e DB_PASSWORD=check-pass -e DB_POOL_SIZE=5 -e DB_STATEMENT_TIMEOUT_MS=30000
-  -e ANTHROPIC_API_KEY=check-anthropic-key)
+  -e ANTHROPIC_API_KEY=check-anthropic-key
+  -e FA_OWNER_PASSWORD=check-owner-pass -e FA_APP_PASSWORD=check-app-pass
+  -e FA_WORKER_PASSWORD=check-worker-pass -e FA_EVAL_PASSWORD=check-eval-pass)
 for attempt in 1 2; do
   if ! out="$(docker run --rm --add-host host.docker.internal:host-gateway "${migrate_env[@]}" \
     "$RUNTIME_TAG" jobs migrate 2>&1)"; then
@@ -134,5 +136,5 @@ for attempt in 1 2; do
   fi
 done
 version="$(docker exec "$PG_CONTAINER" psql -U postgres -d finadvisor_check -Atc 'SELECT version_num FROM alembic_version')"
-[ "$version" = "0002" ] || fail "alembic_version is '$version', expected 0002"
-echo "ok: jobs migrate exits 0 on an empty database, twice, at revision 0002"
+[ "$version" = "0003" ] || fail "alembic_version is '$version', expected 0003"
+echo "ok: jobs migrate exits 0 on an empty database, twice, at revision 0003"

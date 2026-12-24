@@ -34,11 +34,13 @@ FORMER_REQUIRES_DB = {
     "test_probes_integration.py": 2,
 }
 # Integration tests added since, per file: the Kafka reachability test (E0-T12), the Postgres
-# race test of the test helpers (E0-T15) and the v3 schema tests (E1-T2).
+# race test of the test helpers (E0-T15), the v3 schema tests (E1-T2) and the RLS tests (E1-T3).
 ADDED_INTEGRATION = {
     "integration/test_kafka_reachable.py": 1,
     "helpers/test_race_harness.py": 1,
     "integration/test_v3_schema.py": 6,
+    "integration/test_leak_matrix.py": 29,
+    "integration/test_rls_roles.py": 23,
 }
 # Marked `compose_only` (E0-T15): selected only with KAFKA_COMPOSE=1, deselected (not skipped) else.
 COMPOSE_ONLY_INTEGRATION = {"integration/test_kafka_stopped_fixture.py": 2}
