@@ -166,15 +166,6 @@ async def test_startup_refuses_unsafe_role(
     with pytest.raises(UnsafeRoleError, match="superuser"):
         await _check(_admin_url().set(database=database))
 
-    bypass = f"fa_test_bypass_{uuid.uuid4().hex[:8]}"
-    await conn.execute(f"CREATE ROLE {bypass} LOGIN BYPASSRLS PASSWORD 'bypass-test-only'")
-    try:
-        url = _role_url(database, "fa_app").set(username=bypass, password="bypass-test-only")
-        with pytest.raises(UnsafeRoleError, match="BYPASSRLS"):
-            await _check(url)
-    finally:
-        await conn.execute(f"DROP ROLE {bypass}")
-
     for name, value in _settings_env(database).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("DB_USER", "fa_owner")
@@ -189,10 +180,50 @@ async def test_startup_refuses_unsafe_role(
 
 
 @pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ("ALTER ROLE {role} BYPASSRLS", "role has BYPASSRLS"),
+        ("ALTER ROLE {role} REPLICATION", "role has REPLICATION"),
+        ("ALTER ROLE {role} CREATEROLE", "role has CREATEROLE"),
+        ("ALTER ROLE {role} CREATEDB", "role has CREATEDB"),
+        ("GRANT fa_worker TO {role}", "role is a member of: fa_worker"),
+        ("GRANT pg_execute_server_program TO {role}", "member of: pg_execute_server_program"),
+    ],
+)
+async def test_assert_role_safe_refuses_attribute_or_membership(
+    database: str,
+    conn: asyncpg.Connection,
+    change: str,
+    problem: str,
+) -> None:
+    role = f"fa_test_unsafe_{uuid.uuid4().hex[:8]}"
+    await conn.execute(f"CREATE ROLE {role} LOGIN PASSWORD 'unsafe-test-only'")
+    try:
+        url = _role_url(database, "fa_app").set(username=role, password="unsafe-test-only")
+        await _check(url)
+        await conn.execute(change.format(role=role))
+        with pytest.raises(UnsafeRoleError, match=problem):
+            await _check(url)
+    finally:
+        await conn.execute(f"DROP ROLE {role}")
+
+
+async def test_app_roles_cannot_create_temporary_tables(database: str) -> None:
+    for role in APP_ROLES:
+        async with session(database, role) as db:
+            await denied(db, "CREATE TEMPORARY TABLE outbox (id int)")
+
+
+@pytest.mark.parametrize(
     ("breakage", "problem"),
     [
         ("ALTER TABLE chunks NO FORCE ROW LEVEL SECURITY", "RLS not forced on: chunks"),
         ("DROP POLICY chunks_worker ON chunks", "missing policies: chunks.chunks_worker"),
+        # Fakes an old pgvector in this throwaway database's catalog; none is installed.
+        (
+            "UPDATE pg_extension SET extversion = '0.7.4' WHERE extname = 'vector'",
+            "pgvector 0.8 or later is required",
+        ),
     ],
 )
 async def test_assert_role_safe_checks_the_schema(
@@ -284,6 +315,84 @@ def _psql_env(database: str) -> dict[str, str]:
     return {**os.environ, **_pg_env(database)}
 
 
+async def test_non_superuser_admin_migrates_up_and_down(
+    database: str,
+    conn: asyncpg.Connection,
+    new_database: Callable[[], str],
+) -> None:
+    """Simulates the RDS admin with a CREATEROLE database owner; it is not real RDS.
+
+    `database` makes the cluster-wide roles exist, so the admin gets the ADMIN OPTION a creator
+    would have, and a superuser installs vector (on RDS the admin may do that itself).
+    """
+    target = await asyncio.to_thread(new_database)
+    admin = f"fa_test_admin_{uuid.uuid4().hex[:8]}"
+    env = _settings_env(target)
+    env.update(DB_USER=admin, DB_PASSWORD="admin-test-only")
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", *args],
+            cwd=BACKEND_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=CLI_TIMEOUT_S,
+        )
+
+    await conn.execute(f"CREATE ROLE {admin} LOGIN CREATEROLE PASSWORD 'admin-test-only'")
+    try:
+        await conn.execute(
+            f"GRANT {', '.join(ROLES)} TO {admin} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE"
+        )
+        await conn.execute(f'ALTER DATABASE "{target}" OWNER TO {admin}')
+        url = _admin_url()
+        superuser = await asyncpg.connect(
+            host=url.host,
+            port=url.port,
+            user=url.username,
+            password=url.password,
+            database=target,
+        )
+        try:
+            await superuser.execute("CREATE EXTENSION vector")
+        finally:
+            await superuser.close()
+
+        # A bad attribute this admin cannot clear must stop the migration.
+        await conn.execute("ALTER ROLE fa_eval BYPASSRLS")
+        try:
+            refused = run("src.entrypoint", "jobs", "migrate")
+        finally:
+            await conn.execute("ALTER ROLE fa_eval NOBYPASSRLS")
+        assert refused.returncode != 0
+        assert "permission denied to alter role" in refused.stdout + refused.stderr
+
+        for args, version in (
+            (("src.entrypoint", "jobs", "migrate"), "0003"),
+            (("alembic", "downgrade", "0002"), "0002"),
+            (("alembic", "upgrade", "head"), "0003"),
+        ):
+            result = run(*args)
+            assert result.returncode == 0, result.stdout + result.stderr
+            found = await asyncio.to_thread(
+                _scalars_sync, target, "SELECT version_num FROM alembic_version"
+            )
+            # The superuser reads past RLS; the admin's own write is what is checked.
+            assert found == [version]
+
+        member = "SELECT pg_has_role($1, $2, 'USAGE') OR pg_has_role($1, $2, 'SET')"
+        assert [await conn.fetchval(member, admin, role) for role in ROLES] == [
+            True,
+            False,
+            False,
+            False,
+        ]
+    finally:
+        await conn.execute(f'DROP DATABASE IF EXISTS "{target}" WITH (FORCE)')
+        await conn.execute(f"DROP ROLE {admin}")
+
+
 def test_downgrade_removes_grants_and_leaves_roles_usable(
     new_database: Callable[[], str],
 ) -> None:
@@ -293,6 +402,9 @@ def test_downgrade_removes_grants_and_leaves_roles_usable(
     _alembic(downgraded, "downgrade", "0002")
     assert _scalars_sync(downgraded, ACL_SQL) == []
     assert _scalars_sync(downgraded, "SELECT count(*) FROM pg_policies") == [1]
+    temporary = "SELECT has_database_privilege('fa_app', current_database(), 'TEMPORARY')"
+    assert _scalars_sync(downgraded, temporary) == [True]
+    assert _scalars_sync(other, temporary) == [False]
     _alembic(downgraded, "upgrade", "head")
 
     async def use_other() -> None:

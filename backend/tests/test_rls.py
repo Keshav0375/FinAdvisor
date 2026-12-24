@@ -44,7 +44,8 @@ def test_role_statement_carries_the_verifier_not_the_password() -> None:
     statement = _migration()._role_statement("fa_app", PASSWORD)
     assert "PASSWORD 'SCRAM-SHA-256$" in statement
     assert PASSWORD not in statement
-    assert "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS" in statement
+    for attribute in ("SUPERUSER", "CREATEDB", "CREATEROLE", "BYPASSRLS", "REPLICATION"):
+        assert f"ALTER ROLE fa_app NO{attribute};" in statement
 
 
 def test_migration_names_the_missing_password_variables(monkeypatch: pytest.MonkeyPatch) -> None:

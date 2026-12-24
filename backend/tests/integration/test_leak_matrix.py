@@ -232,6 +232,19 @@ async def test_app_cannot_write_public_even_as_public_principal(world: World) ->
             )
 
 
+async def test_admin_cannot_update_public_users(world: World, conn: asyncpg.Connection) -> None:
+    # fa_app has no UPDATE grant on users; grant it in this database to reach the policy itself.
+    await conn.execute("GRANT UPDATE ON users TO fa_app")
+    for ids, status in ((world.a, "UPDATE 1"), (world.public, "UPDATE 0")):
+        async with (
+            session(world.database, "fa_app") as db,
+            principal(db, ids["tenant"], ids["user"], role="admin"),
+        ):
+            assert (
+                await db.execute("UPDATE users SET tier = 3 WHERE id = $1", ids["user"]) == status
+            )
+
+
 @pytest.mark.parametrize("role", APP_ROLES)
 async def test_delete_in_public(
     conn: asyncpg.Connection,

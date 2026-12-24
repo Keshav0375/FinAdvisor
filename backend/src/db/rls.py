@@ -56,9 +56,11 @@ EXPECTED_POLICIES = frozenset(
     for suffix in suffixes
 )
 
-# Membership counts: a role that can SET ROLE to a superuser or to an owner is as unsafe as one.
-_ROLE_SQL = """SELECT coalesce(bool_or(rolsuper), false), coalesce(bool_or(rolbypassrls), false)
-FROM pg_roles WHERE pg_has_role(current_user, oid, 'MEMBER')"""
+_ATTRIBUTES = ("BYPASSRLS", "REPLICATION", "CREATEROLE", "CREATEDB")
+# Any membership is refused: it can bring other policies, ownership or server access with it.
+_ROLE_SQL = """SELECT rolsuper, rolbypassrls, rolreplication, rolcreaterole, rolcreatedb,
+ARRAY(SELECT m.roleid::regrole::text FROM pg_auth_members m WHERE m.member = r.oid ORDER BY 1)
+FROM pg_roles r WHERE rolname = current_user"""
 _TABLES_SQL = """SELECT relname, pg_has_role(current_user, relowner, 'MEMBER'),
 relrowsecurity AND relforcerowsecurity FROM pg_class
 WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') ORDER BY relname"""
@@ -71,11 +73,14 @@ class UnsafeRoleError(RuntimeError):
 async def assert_role_safe(conn: AsyncConnection | AsyncSession) -> None:
     """Raise UnsafeRoleError, naming every problem, unless RLS binds the connected role."""
     problems: list[str] = []
-    superuser, bypassrls = (await conn.execute(text(_ROLE_SQL))).one()
+    superuser, *attributes, member_of = (await conn.execute(text(_ROLE_SQL))).one()
     if superuser:
         problems.append("role is superuser")
-    if bypassrls:
-        problems.append("role has BYPASSRLS")
+    problems += [
+        f"role has {name}" for name, has in zip(_ATTRIBUTES, attributes, strict=True) if has
+    ]
+    if member_of:
+        problems.append(f"role is a member of: {', '.join(member_of)}")
     tables = (await conn.execute(text(_TABLES_SQL))).all()
     owned = [name for name, is_owner, _ in tables if is_owner]
     if owned:

@@ -3,9 +3,11 @@
 Revision ID: 0003
 Revises: 0002
 
-Runs as an admin that may create roles; afterwards fa_owner owns every table and can run
-`jobs migrate` itself. A later data migration runs under FORCE RLS as fa_owner, so it needs its
-own policy. Roles belong to the cluster: they are created guarded and never dropped.
+Runs as a superuser, or as the database owner with CREATEROLE (the RDS admin; ADMIN OPTION on
+any of the four roles that already exists, and the vector extension installed). That admin stays
+a member of fa_owner. Afterwards fa_owner owns every table and can run `jobs migrate` itself.
+A later data migration runs under FORCE RLS as fa_owner, so it needs its own policy. Roles
+belong to the cluster: they are created guarded and never dropped.
 """
 
 from __future__ import annotations
@@ -90,6 +92,32 @@ _GRANTS = (
     "ON tenants TO fa_worker",
     "GRANT UPDATE (status) ON embedding_generations TO fa_worker",
 )
+
+
+# A non-superuser admin may not even name these in ALTER ROLE unless it holds them itself, so
+# each is cleared only on an existing role that really has it (and then fails loudly if refused).
+_PRIVILEGED = (
+    ("rolsuper", "NOSUPERUSER"),
+    ("rolcreatedb", "NOCREATEDB"),
+    ("rolcreaterole", "NOCREATEROLE"),
+    ("rolbypassrls", "NOBYPASSRLS"),
+    ("rolreplication", "NOREPLICATION"),
+)
+# The non-superuser admin needs fa_owner's privileges to hand the tables over, and keeps them:
+# alembic writes its version after upgrade(), under the fa_owner-only policy.
+_JOIN_OWNER = """DO $member$
+BEGIN
+  IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
+    GRANT fa_owner TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;
+  END IF;
+END
+$member$"""
+# A temporary table shadows a real one for the rest of a pooled session.
+_TEMPORARY = """DO $temp$
+BEGIN
+  EXECUTE format('{change} PUBLIC', current_database());
+END
+$temp$"""
 
 
 def _policy(
@@ -223,6 +251,12 @@ def _role_passwords() -> dict[str, str]:
 
 
 def _role_statement(role: str, password: str) -> str:
+    clear = "\n".join(
+        f"      IF (SELECT {column} FROM pg_roles WHERE rolname = '{role}') THEN\n"
+        f"        ALTER ROLE {role} {attribute};\n"
+        "      END IF;"
+        for column, attribute in _PRIVILEGED
+    )
     # Other databases of the cluster may create the same role at the same moment: retry then.
     return f"""DO $role$
 BEGIN
@@ -231,8 +265,8 @@ BEGIN
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN
         CREATE ROLE {role};
       END IF;
-      ALTER ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION
-        PASSWORD '{scram_verifier(password)}' VALID UNTIL 'infinity';
+      ALTER ROLE {role} LOGIN PASSWORD '{scram_verifier(password)}' VALID UNTIL 'infinity';
+{clear}
       EXIT;
     EXCEPTION WHEN duplicate_object OR unique_violation OR internal_error THEN
       IF attempt = 50 THEN RAISE; END IF;
@@ -262,7 +296,9 @@ def _run(statement: str) -> None:
 def upgrade() -> None:
     for role, password in _role_passwords().items():
         _run(_role_statement(role, password))
+    _run(_JOIN_OWNER)
     _run("GRANT USAGE, CREATE ON SCHEMA public TO fa_owner")
+    _run(_TEMPORARY.format(change="REVOKE TEMPORARY ON DATABASE %I FROM"))
     _run(_reassign("fa_owner"))
     for table in _RLS_TABLES:
         _run(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
@@ -282,3 +318,4 @@ def downgrade() -> None:
     _run("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM fa_app, fa_worker, fa_eval")
     _run(_reassign("CURRENT_USER"))
     _run("REVOKE USAGE, CREATE ON SCHEMA public FROM fa_owner")
+    _run(_TEMPORARY.format(change="GRANT TEMPORARY ON DATABASE %I TO"))
