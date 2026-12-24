@@ -8,8 +8,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import math
 import random
+import sys
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -47,8 +47,8 @@ async def voyage_post(
 ) -> Any:
     """POST `body` to the Voyage endpoint `path` and return the decoded JSON.
 
-    429, 5xx and transport errors are retried with jittered exponential backoff; `timeout_s`
-    bounds the whole call, retries included. Raises VoyageError.
+    429, 5xx, transport and decoding errors are retried with jittered exponential backoff;
+    `timeout_s` bounds the whole call, retries included. Raises VoyageError.
     """
     if settings.voyage_api_key is None:
         raise VoyageError("VOYAGE_API_KEY is not set")
@@ -63,7 +63,7 @@ async def voyage_post(
                     await asyncio.sleep(delay * random.uniform(0.5, 1.5))
                 try:
                     response = await http.post(url, json=body, headers=headers, timeout=timeout_s)
-                except httpx.TransportError as exc:
+                except httpx.RequestError as exc:  # transport and body decoding
                     failure = type(exc).__name__
                     continue
                 if response.status_code == 200:
@@ -228,7 +228,8 @@ class VoyageClient:
         return (
             isinstance(vector, list)
             and len(vector) == self._settings.embed_dim
-            and all(type(x) in (int, float) and math.isfinite(x) for x in vector)
+            # Not math.isfinite, which overflows on a huge int; NaN and inf fail this comparison.
+            and all(type(x) in (int, float) and abs(x) <= sys.float_info.max for x in vector)
         )
 
     async def _read(self, key: str) -> list[float] | None:

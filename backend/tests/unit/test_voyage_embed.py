@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -228,7 +229,9 @@ async def test_bad_response_is_unavailable(body: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    "entry", [[0.0] * 3, "not a list", ["x"] * DIM, [float("nan")] * DIM, [True] * DIM]
+    "entry",
+    [[0.0] * 3, "not a list", ["x"] * DIM, [float("nan")] * DIM, [True] * DIM, [10**400] * DIM],
+    ids=["short", "string", "strings", "nan", "bools", "huge-int"],
 )
 async def test_corrupt_cache_entry_is_reembedded(entry: Any) -> None:
     cache = InMemoryEmbeddingCache()
@@ -238,6 +241,45 @@ async def test_corrupt_cache_entry_is_reembedded(entry: Any) -> None:
     assert await client(stub, cache).embed(["a"], "document") == [vector("a")]
     assert len(stub.requests) == 1
     assert await cache.get(cache_key("a", "voyage-4")) == vector("a")
+
+
+@pytest.mark.parametrize("status", [200, 503])
+async def test_undecodable_body_retried_then_unavailable(status: int) -> None:
+    calls: list[httpx.Request] = []
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b"not gzip"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(status, headers={"content-encoding": "gzip"}, content=body())
+
+    with pytest.raises(EmbedUnavailable, match="DecodingError"):
+        await client(handler).embed(["a"], "document")
+    assert len(calls) == 3
+
+
+async def test_spend_recorded_when_vectors_are_rejected() -> None:
+    spent: list[tuple[str, str, int]] = []
+    voyage = client(Stub(dim=1023), on_spend=lambda *record: spent.append(record))
+
+    with pytest.raises(EmbedDimMismatch):
+        await voyage.embed(["a"], "document")
+
+    assert spent == [("voyage", "voyage-4", 7)]
+
+
+async def test_cached_per_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second batch fails for good: the vectors of the first are paid for and stay."""
+    monkeypatch.setenv("EMBED_BATCH_SIZE", "2")
+    cache = InMemoryEmbeddingCache()
+
+    with pytest.raises(EmbedUnavailable):
+        await client(Stub(200, 400), cache).embed(["a", "bb", "ccc"], "document")
+
+    assert await cache.get(cache_key("a", "voyage-4")) == vector("a")
+    assert await cache.get(cache_key("bb", "voyage-4")) == vector("bb")
+    assert await cache.get(cache_key("ccc", "voyage-4")) is None
 
 
 async def test_cache_failure_keeps_the_embedding() -> None:
