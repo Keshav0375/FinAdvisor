@@ -16,6 +16,7 @@ x-backend-env: &backend-env
   # Optional Settings keys: passed through only when set, so config.py keeps the defaults.
   ENV_PROFILE:
   DB_CONNECT_TIMEOUT_S:
+  HOME_CELL:
   LLM_MODEL_ANSWER:
   LLM_MODEL_AUX:
   LLM_MODEL_JUDGE:

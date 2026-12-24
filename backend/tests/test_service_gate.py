@@ -42,6 +42,7 @@ ADDED_INTEGRATION = {
     "integration/test_v3_schema.py": 6,
     "integration/test_leak_matrix.py": 29,
     "integration/test_rls_roles.py": 23,
+    "integration/test_wrong_cell.py": 2,
     "integration/test_principal.py": 6,
 }
 # Marked `compose_only` (E0-T15): selected only with KAFKA_COMPOSE=1, deselected (not skipped) else.
