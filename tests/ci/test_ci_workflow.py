@@ -89,6 +89,8 @@ class WorkflowPolicyTest(unittest.TestCase):
             "ruff format --check .",
             "mypy src/",
             "python -m src.model_lifecycle",
+            "python scripts/fit_gate.py --check",
+            "python scripts/check_gate_committed.py",
             "scripts/check_no_litellm.sh",
         ):
             self.assertIn(command, block)
