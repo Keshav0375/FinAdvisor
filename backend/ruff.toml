@@ -9,5 +9,5 @@ ignore = ["B008"]
 known-first-party = ["src"]
 
 [lint.per-file-ignores]
-# The frozen retrieval contract names EmbedUnavailable without the Error suffix.
+# The shared retrieval contract is frozen (copied byte for byte by several tickets).
 "src/retrieval/interfaces.py" = ["N818"]
