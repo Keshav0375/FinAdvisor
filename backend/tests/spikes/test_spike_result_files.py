@@ -64,5 +64,5 @@ def test_s_c2_has_claim_names_and_verdict() -> None:
     line(r"^\| Email alias .*`AliasExistsException`")
     line(r"^\| Distinct usernames.*\bsucceeds\b.*[Ii]nference")
     line(r"^Verdict: (PASS|FAIL) \(docs only, not run\)")
-    line(r"^Fallback: .+")
+    line(r"^Fallback: (none needed\b|.*\bverifies the (ID|access) token\b)")
     line(r"UNVERIFIED \(docs only\).*no AWS account")

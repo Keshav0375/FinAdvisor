@@ -16,6 +16,7 @@ REGION = "us-east-1"  # ADR-040; AWS_DEFAULT_REGION or the profile region wins
 TIMEOUT_S = 10
 EMAIL = "s-c2@example.com"
 TENANTS = ("tenant-a", "tenant-b")
+SAME_EMAIL_REFUSALS = ("UsernameExistsException", "AliasExistsException")
 # Sign-in setup (fixed at pool creation) and the two usernames that both carry EMAIL.
 SETUPS: dict[str, tuple[dict[str, list[str]], tuple[str, str]]] = {
     "email_as_username": ({"UsernameAttributes": ["email"]}, (EMAIL, EMAIL)),
@@ -97,6 +98,8 @@ def run(idp: Any) -> dict[str, Any]:
             try:
                 create_user(idp, pool_id, second, TENANTS[1])
             except idp.exceptions.ClientError as exc:
+                if error_code(exc) not in SAME_EMAIL_REFUSALS:
+                    raise  # throttling and the like say nothing about the same email
                 report["same_email"][setup] = error_code(exc)
             else:
                 report["same_email"][setup] = "ok"
@@ -139,7 +142,9 @@ def main() -> None:
         report = run(idp)
     except Exception as exc:
         # A lost CreateUserPool response leaves a pool this script has no id for.
-        raise SystemExit(f"run failed: {error_code(exc)}") from None
+        raise SystemExit(
+            f"run failed: {error_code(exc)}; check for leftover finadvisor-s-c2-* user pools"
+        ) from None
     print(json.dumps(report, indent=2))
 
 

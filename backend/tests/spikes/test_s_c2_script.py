@@ -33,8 +33,10 @@ def _jwt(claims: dict[str, Any]) -> str:
 class FakeCognito:
     exceptions = SimpleNamespace(ClientError=ClientError)
 
-    def __init__(self, fail_on: str = "") -> None:
+    def __init__(self, fail_on: str = "", second_user_error: str = "") -> None:
         self.fail_on = fail_on
+        self.second_user_error = second_user_error
+        self.creates: list[dict[str, Any]] = []
         self.pools: dict[str, dict[str, Any]] = {}
         self.deleted: list[str] = []
         self.clients: list[dict[str, Any]] = []
@@ -55,8 +57,11 @@ class FakeCognito:
 
     def admin_create_user(self, **user: Any) -> None:
         self._maybe_fail("admin_create_user")
+        self.creates.append(user)
         pool = self.pools[user["UserPoolId"]]
         assert user["MessageAction"] == "SUPPRESS", "must not send email"
+        if pool["users"] and self.second_user_error:
+            raise ClientError(self.second_user_error)
         if pool["users"] and "UsernameAttributes" in pool:
             raise ClientError("UsernameExistsException")
         if pool["users"] and "AliasAttributes" in pool:
@@ -103,6 +108,22 @@ def test_s_c2_script_reports_names_and_codes_and_deletes_its_pools() -> None:
     assert idp.deleted == list(idp.pools) and len(idp.deleted) == 3
     printed = json.dumps(report)
     assert MARKER not in printed and idp.passwords[0] not in printed
+    # Both users carry one verified email and differ only in tenant.
+    for pool_id in idp.pools:
+        sent = [
+            {a["Name"]: a["Value"] for a in user["UserAttributes"]}
+            for user in idp.creates
+            if user["UserPoolId"] == pool_id
+        ]
+        assert sent == [
+            {
+                "email": "s-c2@example.com",
+                "email_verified": "true",
+                "custom:tenant_id": tenant,
+                "custom:role": "advisor",
+            }
+            for tenant in ("tenant-a", "tenant-b")
+        ]
     for pool in idp.pools.values():
         schema = {a["Name"]: a["Mutable"] for a in pool["Schema"]}
         assert schema == {"tenant_id": False, "role": False}
@@ -117,6 +138,15 @@ def test_s_c2_script_deletes_the_pool_after_an_error(operation: str) -> None:
     idp = FakeCognito(fail_on=operation)
 
     with pytest.raises(ClientError):
+        spike.run(idp)
+
+    assert idp.deleted == list(idp.pools) and idp.deleted
+
+
+def test_s_c2_script_does_not_record_another_error_as_the_outcome() -> None:
+    idp = FakeCognito(second_user_error="TooManyRequestsException")
+
+    with pytest.raises(ClientError, match="TooManyRequestsException"):
         spike.run(idp)
 
     assert idp.deleted == list(idp.pools) and idp.deleted
@@ -173,7 +203,9 @@ def test_s_c2_script_main_prints_the_error_code_only(monkeypatch: pytest.MonkeyP
     with pytest.raises(SystemExit) as raised:
         spike.main()
 
-    assert str(raised.value) == "run failed: InternalErrorException"
+    assert str(raised.value) == (
+        "run failed: InternalErrorException; check for leftover finadvisor-s-c2-* user pools"
+    )
 
 
 def test_s_c2_script_main_uses_timeouts_and_no_retries(
