@@ -113,7 +113,8 @@ class Settings(BaseSettings):
     rerank_model: str = _env("RERANK_MODEL", default="rerank-3-lite")
     # One try; the limit covers the whole call (arch 12.2 stage 7).
     rerank_timeout_ms: int = _env("RERANK_TIMEOUT_MS", default=700, gt=0, le=60000)
-    rerank_top_n: int = _env("RERANK_TOP_N", default=6, ge=1, le=100)
+    # The gate reads the top1-to-top6 score gap; with fewer passages it refuses reranked questions.
+    rerank_top_n: int = _env("RERANK_TOP_N", default=6, ge=6, le=100)
     gate_score_min: float | None = _env("GATE_SCORE_MIN", default=None, ge=0, le=1)
     gate_gap_min: float | None = _env("GATE_GAP_MIN", default=None, ge=0, le=1)
 

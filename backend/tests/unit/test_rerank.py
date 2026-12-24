@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 import pytest
 import structlog
+from pydantic import ValidationError
 
 from src.config import Settings
 from src.retrieval import rerank
@@ -162,12 +163,21 @@ async def test_empty_list_makes_no_call() -> None:
 
 
 async def test_equal_scores_keep_rrf_order_and_top_n_knob(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("RERANK_TOP_N", "4")
+    monkeypatch.setenv("RERANK_TOP_N", "7")
     passages = candidates(8)
 
     result = await run(Stub(scores=lambda n: [0.5] * (n - 1) + [0.9]), passages)
 
-    assert [p.chunk_id for p in result.passages] == [passages[i].chunk_id for i in (7, 0, 1, 2)]
+    assert [p.chunk_id for p in result.passages] == [
+        passages[i].chunk_id for i in (7, 0, 1, 2, 3, 4, 5)
+    ]
+
+
+def test_top_n_below_six_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RERANK_TOP_N", "5")
+
+    with pytest.raises(ValidationError, match="RERANK_TOP_N"):
+        settings()
 
 
 async def test_degraded_input_stays_degraded() -> None:
