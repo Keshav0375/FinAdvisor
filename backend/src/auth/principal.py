@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.auth.jwt import CognitoVerifier, Identity, build_verifier
 from src.config import Settings
 from src.errors import AuthenticationError, AuthUnavailableError
+from src.observability.tracing import user_hash
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -113,7 +114,13 @@ async def get_principal(
         if principal is None:
             raise AuthenticationError("unknown user")
         auth.cache.put(principal)
-    structlog.contextvars.bind_contextvars(user_id=str(principal.user_id))
+    # Logs name the caller by tenant and hash, never a raw user id (arch 09 9.2). request.state
+    # carries them to the access log: contextvars set here do not reach the outer middleware.
+    request.state.log_ids = {
+        "tenant_id": str(principal.tenant_id),
+        "user_hash": user_hash(str(principal.user_id)),
+    }
+    structlog.contextvars.bind_contextvars(**request.state.log_ids)
     return principal
 
 

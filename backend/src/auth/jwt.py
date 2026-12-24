@@ -65,8 +65,13 @@ class JwksCache:
 
     async def key(self, kid: str) -> jwt.PyJWK | None:
         """The key with this kid, or None. Raises AuthUnavailableError with no usable key set."""
-        if self._fresh() and kid in self._keys:
-            return self._keys[kid]
+        cached = self._keys.get(kid)
+        age = self._clock() - self._fetched_at
+        # A running refresh does not hold up a key that is still usable.
+        if cached and (
+            age < self._cache_ttl_s or (self._lock.locked() and age < self._stale_ttl_s)
+        ):
+            return cached
         async with self._lock:
             stale = not self._fresh()
             now = self._clock()
@@ -124,7 +129,13 @@ class CognitoVerifier:
                 algorithms=ALGORITHMS,
                 audience=self._client_id,
                 issuer=self._issuer,
-                options={"require": ["exp", "iss", "aud", "sub"], "strict_aud": True},
+                # No iat check: it refuses a token issued by a clock just ahead of this one.
+                # No leeway either, which would also stretch exp.
+                options={
+                    "require": ["exp", "iss", "aud", "sub"],
+                    "strict_aud": True,
+                    "verify_iat": False,
+                },
             )
         except jwt.PyJWTError as exc:
             raise AuthenticationError(type(exc).__name__) from None

@@ -9,21 +9,26 @@ import hmac
 import json
 import socket
 import threading
+import time
 import uuid
 from typing import Any
 
 import httpx
 import pytest
+import structlog
 from cryptography.hazmat.primitives import serialization
 from fastapi import Depends
 from jwt.exceptions import PyJWKClientConnectionError
 from pydantic import ValidationError
+from structlog.testing import capture_logs
 
+from src import main
 from src.auth.jwt import CognitoVerifier, Identity, build_verifier
 from src.auth.principal import Auth, Principal, PrincipalCache, build_auth, get_principal
 from src.config import Settings
 from src.errors import AuthenticationError, AuthUnavailableError
 from src.main import create_app
+from src.observability.tracing import user_hash
 from tests.helpers import cognito
 from tests.helpers.cognito import FakeJwks, claims, make_key, sign
 
@@ -102,6 +107,12 @@ async def test_access_token_rejected() -> None:
 
 async def test_expired_rejected() -> None:
     await rejected(token(exp=1_000_000))
+
+
+async def test_iat_ahead_of_the_api_clock_passes_and_exp_still_counts() -> None:
+    ahead = int(time.time()) + 5
+    assert await verifier(FakeJwks([KEY])).verify(token(iat=ahead)) == Identity(TENANT, SUB)
+    await rejected(token(iat=ahead, exp=int(time.time()) - 1))
 
 
 @pytest.mark.parametrize("claim", ["exp", "iss", "aud", "sub", "token_use"])
@@ -270,6 +281,56 @@ async def test_refused_connection_is_unavailable() -> None:
         await real.verify(token())
 
 
+def _blocked_refresh(check: CognitoVerifier) -> tuple[threading.Event, threading.Event, list[int]]:
+    """A fetch that hangs until `release`, then serves both keys."""
+    started, release, fetches = threading.Event(), threading.Event(), []
+
+    def fetch() -> dict[str, Any]:
+        fetches.append(1)
+        started.set()
+        release.wait(5)
+        return {"keys": [KEY.jwk(), OTHER.jwk()]}
+
+    check.jwks.client.fetch_data = fetch  # type: ignore[method-assign]
+    return started, release, fetches
+
+
+async def test_a_usable_cached_key_does_not_wait_for_a_running_refresh() -> None:
+    clock = Clock()
+    check = verifier(FakeJwks([KEY]), clock)
+    await check.verify(token())
+    started, release, fetches = _blocked_refresh(check)
+    clock.now += settings().jwks_cache_ttl_s
+    refreshing = asyncio.create_task(check.verify(token()))
+    try:
+        await asyncio.to_thread(started.wait, 5)
+        assert await asyncio.wait_for(check.verify(token()), 1) == Identity(TENANT, SUB)
+        unknown = asyncio.create_task(check.verify(sign(OTHER, claims(TENANT, SUB))))
+        done, _ = await asyncio.wait([unknown, refreshing], timeout=0.05)
+        assert not done  # both wait for the fetch that is running
+    finally:
+        release.set()
+    assert await refreshing == await unknown == Identity(TENANT, SUB)
+    assert len(fetches) == 1
+
+
+async def test_a_key_past_the_stale_limit_waits_for_the_refresh() -> None:
+    clock = Clock()
+    check = verifier(FakeJwks([KEY]), clock)
+    await check.verify(token())
+    started, release, _ = _blocked_refresh(check)
+    clock.now += settings().jwks_stale_ttl_s
+    refreshing = asyncio.create_task(check.verify(token()))
+    try:
+        await asyncio.to_thread(started.wait, 5)
+        second = asyncio.create_task(check.verify(token()))
+        done, _ = await asyncio.wait([second], timeout=0.05)
+        assert not done
+    finally:
+        release.set()
+    assert await refreshing == await second == Identity(TENANT, SUB)
+
+
 async def test_fetch_runs_off_the_event_loop() -> None:
     jwks = FakeJwks([KEY])
     await verifier(jwks).verify(token())
@@ -395,3 +456,50 @@ async def test_unconfigured_auth_is_503(monkeypatch: pytest.MonkeyPatch) -> None
     assert build_auth(settings()) is None
     response = await _call(None, {"Authorization": f"Bearer {token()}"})
     assert response.status_code == 503
+
+
+async def test_logs_name_the_caller_by_tenant_and_user_hash_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth = build_auth(settings())
+    assert auth is not None
+    auth.verifier.jwks.client.fetch_data = FakeJwks([KEY]).fetch  # type: ignore[method-assign]
+    principal = _principal(SUB)
+    auth.cache.put(principal)  # no database needed
+    app = create_app()
+    app.state.auth = auth
+
+    @app.get("/stub")
+    async def stub(who: Principal = Depends(get_principal)) -> None:
+        structlog.get_logger().info("in_route")
+
+    @app.get("/boom")
+    async def boom(who: Principal = Depends(get_principal)) -> None:
+        raise RuntimeError("boom")
+
+    spoofed = {name: "spoofed-id" for name in ("X-User-Id", "X-Tenant-Id", "X-Forwarded-User")}
+    bearer = {"Authorization": f"Bearer {token()}", **spoofed}
+    monkeypatch.setattr(main, "log", structlog.get_logger())  # an uncached logger to capture
+    structlog.contextvars.clear_contextvars()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as entries:
+            await client.get("/stub", headers=bearer)
+            await client.get("/boom", headers=bearer)
+            await client.get("/stub", headers=spoofed)
+
+    named = {"tenant_id": str(TENANT), "user_hash": user_hash(str(principal.user_id))}
+    in_route, ok, failed, rejection, anonymous = entries
+    assert [e["event"] for e in entries] == [
+        "in_route",
+        "http_request",
+        "unhandled_error",
+        "auth_rejected",
+        "http_request",
+    ]
+    for entry in (in_route, ok, failed):
+        assert named.items() <= entry.items(), entry
+    for entry in (rejection, anonymous):
+        assert not {"tenant_id", "user_hash", "user_id"} & entry.keys(), entry
+    logged = repr(entries)
+    assert "spoofed-id" not in logged and str(principal.user_id) not in logged

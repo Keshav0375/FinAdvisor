@@ -32,19 +32,16 @@ def configure_logging(*, json_output: bool = True) -> None:
     )
 
 
-def bind_request_context(*, request_id: str, user_id: str) -> None:
+def bind_request_context(*, request_id: str) -> None:
     structlog.contextvars.clear_contextvars()
-    structlog.contextvars.bind_contextvars(
-        request_id=request_id,
-        user_id=user_id,
-    )
+    structlog.contextvars.bind_contextvars(request_id=request_id)
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = request.headers.get("X-Request-Id", str(uuid.uuid4()))
-        # No identity header is trusted; the principal dependency binds the verified user.
-        bind_request_context(request_id=request_id, user_id="anonymous")
+        # No identity header is trusted; the principal dependency binds the verified caller.
+        bind_request_context(request_id=request_id)
 
         response = await call_next(request)
         response.headers["X-Request-Id"] = request_id

@@ -136,5 +136,5 @@ for attempt in 1 2; do
   fi
 done
 version="$(docker exec "$PG_CONTAINER" psql -U postgres -d finadvisor_check -Atc 'SELECT version_num FROM alembic_version')"
-[ "$version" = "0003" ] || fail "alembic_version is '$version', expected 0003"
-echo "ok: jobs migrate exits 0 on an empty database, twice, at revision 0003"
+[ "$version" = "0004" ] || fail "alembic_version is '$version', expected 0004"
+echo "ok: jobs migrate exits 0 on an empty database, twice, at revision 0004"

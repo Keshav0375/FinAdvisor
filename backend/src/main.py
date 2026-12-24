@@ -174,6 +174,7 @@ async def request_logging_middleware(
             path=request.url.path,
             duration_ms=round(duration_ms, 1),
             exc_info=True,
+            **getattr(request.state, "log_ids", {}),
         )
         return JSONResponse(
             status_code=500,
@@ -187,6 +188,7 @@ async def request_logging_middleware(
         path=request.url.path,
         status=response.status_code,
         duration_ms=round(duration_ms, 1),
+        **getattr(request.state, "log_ids", {}),
     )
     return response
 
