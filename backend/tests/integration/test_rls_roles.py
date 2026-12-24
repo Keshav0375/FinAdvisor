@@ -7,7 +7,8 @@ import os
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 import asyncpg
 import pytest
@@ -315,17 +316,18 @@ def _psql_env(database: str) -> dict[str, str]:
     return {**os.environ, **_pg_env(database)}
 
 
-async def test_non_superuser_admin_migrates_up_and_down(
-    database: str,
-    conn: asyncpg.Connection,
-    new_database: Callable[[], str],
-) -> None:
-    """Simulates the RDS admin with a CREATEROLE database owner; it is not real RDS.
+Run = Callable[..., subprocess.CompletedProcess[str]]
 
-    `database` makes the cluster-wide roles exist, so the admin gets the ADMIN OPTION a creator
-    would have, and a superuser installs vector (on RDS the admin may do that itself).
+
+@asynccontextmanager
+async def _rds_like_admin(
+    conn: asyncpg.Connection, target: str, *, owns_database: bool
+) -> AsyncIterator[tuple[str, Run]]:
+    """A CREATEROLE login to migrate `target` with; yields its name and a `python -m` runner.
+
+    It holds the ADMIN OPTION a creator of the roles would have, so they must exist already, and
+    a superuser installs the extensions (on RDS the admin may do that itself).
     """
-    target = await asyncio.to_thread(new_database)
     admin = f"fa_test_admin_{uuid.uuid4().hex[:8]}"
     env = _settings_env(target)
     env.update(DB_USER=admin, DB_PASSWORD="admin-test-only")
@@ -345,7 +347,6 @@ async def test_non_superuser_admin_migrates_up_and_down(
         await conn.execute(
             f"GRANT {', '.join(ROLES)} TO {admin} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE"
         )
-        await conn.execute(f'ALTER DATABASE "{target}" OWNER TO {admin}')
         url = _admin_url()
         superuser = await asyncpg.connect(
             host=url.host,
@@ -356,9 +357,34 @@ async def test_non_superuser_admin_migrates_up_and_down(
         )
         try:
             await superuser.execute("CREATE EXTENSION vector")
+            if owns_database:
+                await superuser.execute(f'ALTER DATABASE "{target}" OWNER TO {admin}')
+            else:
+                await superuser.execute("CREATE EXTENSION pgcrypto")
+                await superuser.execute("CREATE EXTENSION btree_gist")
+                # Enough for every other statement of 0003, so only the revoke can stop it.
+                await superuser.execute(
+                    f"GRANT USAGE, CREATE ON SCHEMA public TO {admin} WITH GRANT OPTION"
+                )
         finally:
             await superuser.close()
+        yield admin, run
+    finally:
+        await conn.execute(f'DROP DATABASE IF EXISTS "{target}" WITH (FORCE)')
+        await conn.execute(f"DROP ROLE {admin}")
 
+
+async def test_non_superuser_admin_migrates_up_and_down(
+    database: str,
+    conn: asyncpg.Connection,
+    new_database: Callable[[], str],
+) -> None:
+    """Simulates the RDS admin with a CREATEROLE database owner; it is not real RDS.
+
+    `database` makes the cluster-wide roles exist.
+    """
+    target = await asyncio.to_thread(new_database)
+    async with _rds_like_admin(conn, target, owns_database=True) as (admin, run):
         # A bad attribute this admin cannot clear must stop the migration.
         await conn.execute("ALTER ROLE fa_eval BYPASSRLS")
         try:
@@ -388,9 +414,23 @@ async def test_non_superuser_admin_migrates_up_and_down(
             False,
             False,
         ]
-    finally:
-        await conn.execute(f'DROP DATABASE IF EXISTS "{target}" WITH (FORCE)')
-        await conn.execute(f"DROP ROLE {admin}")
+
+
+async def test_admin_not_owning_the_database_is_refused(
+    database: str,
+    conn: asyncpg.Connection,
+    new_database: Callable[[], str],
+) -> None:
+    target = await asyncio.to_thread(new_database)
+    async with _rds_like_admin(conn, target, owns_database=False) as (_, run):
+        result = run("alembic", "upgrade", "0002")
+        assert result.returncode == 0, result.stdout + result.stderr
+        refused = run("src.entrypoint", "jobs", "migrate")
+        assert refused.returncode != 0
+        assert "database owner or a superuser must run" in refused.stdout + refused.stderr
+        assert await asyncio.to_thread(
+            _scalars_sync, target, "SELECT version_num FROM alembic_version"
+        ) == ["0002"]
 
 
 def test_downgrade_removes_grants_and_leaves_roles_usable(

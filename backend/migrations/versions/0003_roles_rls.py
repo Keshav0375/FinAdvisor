@@ -118,6 +118,16 @@ BEGIN
   EXECUTE format('{change} PUBLIC', current_database());
 END
 $temp$"""
+# The REVOKE of a role that does not own the database only warns, so its result is checked.
+_TEMPORARY_GONE = f"""DO $check$
+BEGIN
+  IF EXISTS (SELECT FROM unnest(ARRAY{list(ROLES[1:])}) AS app(name)
+             WHERE has_database_privilege(app.name, current_database(), 'TEMPORARY')) THEN
+    RAISE EXCEPTION 'fa_app, fa_worker or fa_eval can still create temporary tables: the '
+      'database owner or a superuser must run the revoke or this migration';
+  END IF;
+END
+$check$"""
 
 
 def _policy(
@@ -299,6 +309,7 @@ def upgrade() -> None:
     _run(_JOIN_OWNER)
     _run("GRANT USAGE, CREATE ON SCHEMA public TO fa_owner")
     _run(_TEMPORARY.format(change="REVOKE TEMPORARY ON DATABASE %I FROM"))
+    _run(_TEMPORARY_GONE)
     _run(_reassign("fa_owner"))
     for table in _RLS_TABLES:
         _run(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
