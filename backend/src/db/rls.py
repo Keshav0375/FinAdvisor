@@ -1,8 +1,8 @@
 """Database roles and row-level security (arch 05 5.4 and 05-1 5.11).
 
-Migration 0003 creates the roles, grants and policies; 0004 adds the user lookup policy. This
-module holds what the runtime and the tests share with them, and the check that the connected
-role cannot get around RLS.
+Migration 0003 creates the roles, grants and policies; 0004 adds the user lookup policy and 0005
+the worker's read of the embedding generations. This module holds what the runtime and the tests
+share with them, and the check that the connected role cannot get around RLS.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ _POLICY_SUFFIXES: dict[str, tuple[str, ...]] = {
     "erasure_ledger": ("worker",),
     "erasure_proof": ("worker",),
     "eval_scores": ("worker",),
-    "embedding_generations": ("read", "worker"),
+    "embedding_generations": ("read", "worker", "select_worker"),
     "llm_ledger": ("read", "insert"),
     "langfuse_usage": ("app", "read"),
     "alembic_version": ("owner",),
