@@ -32,7 +32,7 @@ from tests.conftest import TEST_DATABASE_URL, TEST_ENV, require_service
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = BACKEND_DIR / "db" / "schema.sql"
 CLI_TIMEOUT_S = 120
-HEAD = "0004"
+HEAD = "0005"
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("postgres_available", "pg_tools")]
 
@@ -160,7 +160,18 @@ def _dump(database: str) -> str:
         timeout=CLI_TIMEOUT_S,
         check=True,
     )
-    return re.sub(r"^\\(un)?restrict .*\n", "", result.stdout, flags=re.MULTILINE)
+    dump = re.sub(r"^\\(un)?restrict .*\n", "", result.stdout, flags=re.MULTILINE)
+    return _sort_policy_roles(dump)
+
+
+def _sort_policy_roles(dump: str) -> str:
+    """pg_dump prints the roles of a policy in no fixed order."""
+    return re.sub(
+        r'^(CREATE POLICY .*? TO )([\w"]+(?:, [\w"]+)+)',
+        lambda m: m[1] + ", ".join(sorted(m[2].split(", "))),
+        dump,
+        flags=re.MULTILINE,
+    )
 
 
 def test_migrate_on_empty_database_reaches_head_and_is_idempotent(

@@ -45,6 +45,8 @@ ADDED_INTEGRATION = {
     "integration/test_v3_schema.py": 6,
     "integration/test_answer_cache.py": 14,
     "integration/test_leak_matrix.py": 29,
+    # Embedding generations (E1-T10).
+    "integration/test_generations.py": 14,
     "integration/test_rls_roles.py": 23,
     "integration/test_wrong_cell.py": 2,
     "integration/test_principal.py": 6,

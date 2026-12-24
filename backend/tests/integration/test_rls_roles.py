@@ -76,7 +76,9 @@ def _expected_grants() -> set[str]:
             "fa_worker",
             "SELECT",
             "answer_cache.tenant_id answer_cache.cache_key answer_cache.source_document_ids "
-            "answer_cache.expires_at tenants.id tenants.corpus_epoch tenants.active_embed_gen",
+            "answer_cache.expires_at tenants.id tenants.corpus_epoch tenants.active_embed_gen "
+            "embedding_generations.gen embedding_generations.model_id embedding_generations.dim "
+            "embedding_generations.status",
         ),
         (
             "fa_worker",
