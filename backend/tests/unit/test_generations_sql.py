@@ -29,7 +29,8 @@ def test_owner_sql_refuses(gen: Any, model_id: str, dim: Any) -> None:
 def test_owner_sql_inlines_the_checked_values() -> None:
     register, index = owner_sql(7, "voyage-4", 1024)
     assert "VALUES (7, 'voyage-4', 1024, 'building')" in register
-    assert register.startswith("BEGIN;") and register.endswith("COMMIT")
+    assert register.startswith("BEGIN; SET LOCAL lock_timeout = '2000ms'; ALTER TABLE ")
+    assert register.endswith("COMMIT")
     assert "FORCE ROW LEVEL SECURITY" in register
     assert "chunks_embedding_gen7_hnsw" in index
     assert "WHERE kind = 'child' AND embed_gen = 7" in index

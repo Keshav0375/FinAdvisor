@@ -24,11 +24,13 @@ from src.retrieval.embeddings import InMemoryEmbeddingCache, VoyageClient
 from src.retrieval.generations import GenerationError, Validation
 from tests.integration.rls_support import World, denied, password, principal, session
 from tests.integration.test_retrieval_sql import _as_app, _chunk, _ids, _retrieve, _vector
+from tests.integration.test_v3_schema import CLOSED, _years
 from tests.test_migrations import _admin_url, _alembic, _scalars_sync
 
 pytestmark = pytest.mark.integration
 
 PASSED = Validation(gen=2, recall_drop_points=1.5)
+LIVE = _years(2020, None)  # valid today, which the activate chunk check asks for
 
 
 @asynccontextmanager
@@ -132,6 +134,31 @@ async def test_public_tenant_flips_first(world: World, conn: asyncpg.Connection)
     assert (await _pointer(conn, world.a["tenant"]), await _status(conn)) == (1, "validating")
 
 
+async def test_activate_needs_the_tenants_chunks(world: World, conn: asyncpg.Connection) -> None:
+    """A tenant with chunks in its generation and none built in the new one would lose them."""
+    public, a = PUBLIC_TENANT_ID, world.a["tenant"]
+    await _validating(world)
+    for ids in (world.a, world.public):
+        await _chunk(conn, ids, "custody one", valid_range=LIVE)
+    with pytest.raises(GenerationError, match="no chunk"):
+        await _live(world, public)
+    assert (await _pointer(conn, public), await _status(conn)) == (1, "validating")
+    await _chunk(conn, world.public, "custody one", embed_gen=2, valid_range=LIVE)
+    await _live(world, public)
+
+    # None of these counts as built: no embedding, superseded, expired (the default range).
+    await _chunk(conn, world.a, "custody one", axis=None, embed_gen=2, valid_range=LIVE)
+    await _chunk(conn, world.a, "custody old", embed_gen=2, valid_range=LIVE, system_range=CLOSED)
+    await _chunk(conn, world.a, "custody 2020", embed_gen=2)
+    with pytest.raises(GenerationError, match="no chunk"):
+        await _live(world, a)
+    assert await _pointer(conn, a) == 1
+    await _chunk(conn, world.a, "custody two", embed_gen=2, valid_range=LIVE)
+    await _live(world, a)
+    await _run(world, a, generations.rollback, a, 1)
+    assert await _pointer(conn, a) == 1
+
+
 async def test_update_of_no_row_is_an_error(world: World, conn: asyncpg.Connection) -> None:
     """Scoped to tenant A, the policy hides the public row from the UPDATE: 0 rows, no error."""
     await _validating(world)
@@ -195,6 +222,26 @@ async def test_start_and_retire(world: World, conn: asyncpg.Connection) -> None:
     ):
         with pytest.raises(GenerationError, match="retired"):
             await _run(world, public, step, *args)
+
+
+async def test_register_gives_up_on_a_held_lock(world: World, conn: asyncpg.Connection) -> None:
+    """Waiting for its ACCESS EXCLUSIVE lock, the owner step would queue every later flip."""
+    public = PUBLIC_TENANT_ID
+    register, _ = generations.owner_sql(2, "voyage-4", 1024)
+    forced = "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'embedding_generations'"
+    async with session(world.database, "fa_owner") as owner:
+        async with _as(world, "fa_worker", public) as flip:
+            await generations.rollback(flip, public, 1)  # holds its locks until the commit
+            with pytest.raises(asyncpg.LockNotAvailableError):
+                async with asyncio.timeout(10):
+                    await owner.execute(register)
+            await owner.execute("ROLLBACK")
+            await flip.commit()
+        assert await conn.fetchval(forced)
+        assert await conn.fetchval("SELECT count(*) FROM embedding_generations WHERE gen = 2") == 0
+        await owner.execute(register)
+    assert await conn.fetchval(forced)
+    assert await _status(conn) == "building"
 
 
 async def test_concurrent_flips_wait_for_each_other(world: World, conn: asyncpg.Connection) -> None:
@@ -295,7 +342,11 @@ async def test_rebuild_embeds_only_cache_misses(world: World, conn: asyncpg.Conn
         built = await _chunk(conn, world.a, content, axis=None, embed_gen=2)
         update = "UPDATE chunks SET embedding = $1::text::halfvec WHERE tenant_id = $2 AND id = $3"
         assert await conn.execute(update, str(vector), a, built) == "UPDATE 1"
+    await _run(world, PUBLIC_TENANT_ID, generations.mark_validating, 2)
+    await _live(world, PUBLIC_TENANT_ID)
+    await _live(world, a)
     assert calls == []
+    assert (await _pointer(conn, a), await _status(conn)) == (2, "active")
     count = "SELECT count(*) FROM chunks WHERE embed_gen = 2 AND embedding IS NOT NULL"
     assert await conn.fetchval(count) == 2
 
