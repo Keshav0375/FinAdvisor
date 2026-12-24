@@ -92,6 +92,12 @@ class Settings(BaseSettings):
     # A model retiring within this many days is reported (arch 06 section 6.6).
     model_retire_warn_days: int = _env("MODEL_RETIRE_WARN_DAYS", default=30, ge=0)
 
+    # Retrieval confidence gate (arch 12 §12.11). RERANK_MODEL must be the model the committed
+    # thresholds were fitted with; unset GATE_* keep the values of retrieval/gate_thresholds.json.
+    rerank_model: str = _env("RERANK_MODEL", default="rerank-3-lite")
+    gate_score_min: float | None = _env("GATE_SCORE_MIN", default=None, ge=0, le=1)
+    gate_gap_min: float | None = _env("GATE_GAP_MIN", default=None, ge=0, le=1)
+
     # Cognito (arch 08 8.2). Set pool id, client id and region together; without them protected
     # routes answer 503. The issuer is derived; the JWKS URL may be overridden.
     cognito_user_pool_id: str | None = _env(
@@ -139,7 +145,7 @@ class Settings(BaseSettings):
     def _blank_is_unset(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
-    @field_validator("db_host", "db_name", "db_user", mode="after")
+    @field_validator("db_host", "db_name", "db_user", "rerank_model", mode="after")
     @classmethod
     def _not_blank(cls, value: str) -> str:
         if not value.strip():

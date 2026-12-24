@@ -7,3 +7,7 @@ ignore = ["B008"]
 
 [lint.isort]
 known-first-party = ["src"]
+
+[lint.per-file-ignores]
+# The shared retrieval contract is frozen (copied byte for byte by several tickets).
+"src/retrieval/interfaces.py" = ["N818"]

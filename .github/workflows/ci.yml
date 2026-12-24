@@ -78,6 +78,13 @@ jobs:
         # Default env on purpose: checks the ids configured in backend/src/config.py (E0-T4).
         run: poetry run python -m src.model_lifecycle
 
+      - name: Confidence gate thresholds are fitted on the committed set
+        # The set is a synthetic demo until E5-T3; this checks staleness, not answer quality.
+        run: poetry run python scripts/fit_gate.py --check
+
+      - name: Confidence gate thresholds match RERANK_MODEL
+        run: poetry run python scripts/check_gate_committed.py
+
       - name: Policy check (ADR-005, no gateway client in backend)
         working-directory: .
         run: bash scripts/check_no_litellm.sh
