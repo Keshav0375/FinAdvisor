@@ -16,8 +16,12 @@ Fallback: latency (unproven) -> keep `voyage-4`, with the FTS-only `retrieval_de
 From `backend/`, run once on 2026-12-23 with the `VOYAGE_API_KEY` of the local `.env`:
 
 ```bash
-poetry run python scripts/spikes/s_v1_voyage.py
+VOYAGE_API_KEY="$(sed -n 's/^VOYAGE_API_KEY=//p' ../.env | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")" \
+  poetry run python scripts/spikes/s_v1_voyage.py
 ```
+
+The script reads only the environment; the command loads the key from the repo-root `.env` without
+printing it.
 
 Output: `Voyage rejected the key: HTTPStatusError, HTTP 401` (exit 1, on the first request).
 Raw sample size: 0 (planned: 50 query calls and one 64-text document batch).
@@ -70,7 +74,7 @@ per-request cost table of arch `12-ai-system.md`):
 
 Rate limits: <https://docs.voyageai.com/docs/rate-limits>, accessed 2026-12-23,
 `UNVERIFIED (docs only)`. For `voyage-4` the table gives 8M tokens per minute and 2000 requests per
-minute.
+minute. These are Tier 1 limits: the 8M TPM figure needs a payment method on file.
 
 > Tier 1 requires you add a payment method in the billing page for the appropriate organization in Voyage dashboard.
 

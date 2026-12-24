@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-SPIKES_DIR = Path(__file__).resolve().parents[3] / "docs" / "spikes"
+import pytest
+
+from tests.spikes import IN_CHECKOUT, REPO_ROOT
+
+pytestmark = pytest.mark.skipif(not IN_CHECKOUT, reason="needs the repo checkout")
+
+SPIKES_DIR = REPO_ROOT / "docs" / "spikes"
 
 # A measurement is a number with its unit, or an UNVERIFIED mark that says why.
 S_V1_RESULT = re.compile(r"UNVERIFIED \(.+\)|.*\b\d[\d,.]* (ms|dimensions|tokens)\b")
@@ -30,3 +35,8 @@ def test_s_v1_has_numbers_and_verdict() -> None:
     if verdict[1] == "PASS":
         p95 = re.search(r"\bp95 (\d+(?:\.\d+)?) ms", results[1])
         assert p95 and float(p95[1]) <= S_V1_P95_LIMIT_MS, "PASS without a measured p95 in budget"
+        assert re.search(r"\b1024 dimensions\b", results[0]), "PASS without dim 1024"
+        free = re.search(r"\b([\d,]+) free tokens\b", results[2])
+        need = re.search(r"\b([\d,]+) tokens needed\b", results[2])
+        assert free and need, "PASS without the free-tier numbers"
+        assert int(need[1].replace(",", "")) <= int(free[1].replace(",", "")), "free tier too small"
