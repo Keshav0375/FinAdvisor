@@ -167,6 +167,12 @@ def test_migrate_failure_never_logs_the_statement_or_the_driver_message(
     logged = json.loads(captured.out)
     assert (logged["error_type"], logged["sqlstate"]) == ("ProgrammingError", "42601")
     assert (logged["revision"], logged["line"]) == (None, None)
+    settings = Settings()
+    assert (logged["host"], logged["port"], logged["database"]) == (
+        settings.db_host,
+        settings.db_port,
+        settings.db_name,
+    )
 
 
 _FAKE_REVISION = """revision, down_revision = "0009", "0008"
