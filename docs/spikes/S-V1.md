@@ -21,7 +21,8 @@ VOYAGE_API_KEY="$(sed -n 's/^VOYAGE_API_KEY=//p' ../.env | tail -n 1 | sed -e 's
 ```
 
 The script reads only the environment; the command loads the key from the repo-root `.env` without
-printing it.
+printing it. The shown command was tidied after the run of 2026-12-23, so it is not the literal command
+that was run.
 
 Output: `Voyage rejected the key: HTTPStatusError, HTTP 401` (exit 1, on the first request).
 Raw sample size: 0 (planned: 50 query calls and one 64-text document batch).
