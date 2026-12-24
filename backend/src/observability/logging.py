@@ -43,9 +43,8 @@ def bind_request_context(*, request_id: str, user_id: str) -> None:
 class RequestContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = request.headers.get("X-Request-Id", str(uuid.uuid4()))
-        user_id = request.headers.get("X-User-Id", "anonymous")
-
-        bind_request_context(request_id=request_id, user_id=user_id)
+        # No identity header is trusted; the principal dependency binds the verified user.
+        bind_request_context(request_id=request_id, user_id="anonymous")
 
         response = await call_next(request)
         response.headers["X-Request-Id"] = request_id

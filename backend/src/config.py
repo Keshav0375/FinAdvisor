@@ -92,6 +92,26 @@ class Settings(BaseSettings):
     # A model retiring within this many days is reported (arch 06 section 6.6).
     model_retire_warn_days: int = _env("MODEL_RETIRE_WARN_DAYS", default=30, ge=0)
 
+    # Cognito (arch 08 8.2). Set pool id, client id and region together; without them protected
+    # routes answer 503. The issuer is derived; the JWKS URL may be overridden.
+    cognito_user_pool_id: str | None = _env(
+        "COGNITO_USER_POOL_ID", default=None, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    cognito_app_client_id: str | None = _env("COGNITO_APP_CLIENT_ID", default=None)
+    cognito_region: str | None = _env("COGNITO_REGION", default=None, pattern=r"^[a-z0-9-]+$")
+    cognito_jwks_url: str | None = _env("COGNITO_JWKS_URL", default=None)
+    # Seconds a fetched JWKS is used before a refresh, and how long it lives on if that fails.
+    jwks_cache_ttl_s: float = _env("JWKS_CACHE_TTL_S", default=300.0, gt=0)
+    jwks_stale_ttl_s: float = _env("JWKS_STALE_TTL_S", default=3600.0, gt=0)
+    # Least seconds between two fetches caused by unknown kids or after a failure.
+    jwks_refresh_cooldown_s: float = _env("JWKS_REFRESH_COOLDOWN_S", default=30.0, gt=0)
+    jwks_timeout_s: float = _env("JWKS_TIMEOUT_S", default=5.0, gt=0)
+    jwks_fetch_attempts: int = _env("JWKS_FETCH_ATTEMPTS", default=2, gt=0, le=5)
+    jwks_retry_backoff_s: float = _env("JWKS_RETRY_BACKOFF_S", default=0.2, ge=0)
+    # Entitlements read from `users` are reused this long (this bounds revocation); 0 turns it off.
+    principal_cache_ttl_s: float = _env("PRINCIPAL_CACHE_TTL_S", default=60.0, ge=0)
+    principal_cache_max_entries: int = _env("PRINCIPAL_CACHE_MAX_ENTRIES", default=1024, gt=0)
+
     # Langfuse: host and both keys are required only when enabled
     langfuse_enabled: bool = _env("LANGFUSE_ENABLED", default=False)
     langfuse_host: str | None = _env("LANGFUSE_HOST", default=None)
@@ -107,6 +127,17 @@ class Settings(BaseSettings):
 
     # PII
     pii_mode: str = _env("PII_MODE", default="regex")
+
+    @field_validator(
+        "cognito_user_pool_id",
+        "cognito_app_client_id",
+        "cognito_region",
+        "cognito_jwks_url",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("db_host", "db_name", "db_user", mode="after")
     @classmethod
@@ -135,11 +166,14 @@ class Settings(BaseSettings):
             raise ValueError("is still a placeholder; set a real value")
         return value
 
-    @field_validator("anthropic_base_url", mode="after")
+    @field_validator("anthropic_base_url", "cognito_jwks_url", mode="after")
     @classmethod
-    def _base_url_safe(cls, value: str) -> str:
-        # The API key is sent to this URL, so it must be https (http only for local servers)
-        # and must not carry credentials. Messages never echo the value.
+    def _url_safe(cls, value: str | None) -> str | None:
+        # The API key is sent to one URL and the token signing keys come from the other, so both
+        # must be https (http only for local servers) and must not carry credentials. Messages
+        # never echo the value.
+        if value is None:
+            return None
         try:
             parts = urlsplit(value)
             host = parts.hostname
@@ -169,7 +203,27 @@ class Settings(BaseSettings):
             ]
             if missing:
                 raise ValueError(f"LANGFUSE_ENABLED=true requires {', '.join(missing)}")
+        cognito = {
+            "COGNITO_USER_POOL_ID": self.cognito_user_pool_id,
+            "COGNITO_APP_CLIENT_ID": self.cognito_app_client_id,
+            "COGNITO_REGION": self.cognito_region,
+        }
+        unset = [name for name, value in cognito.items() if value is None]
+        if unset and (len(unset) < len(cognito) or self.cognito_jwks_url):
+            raise ValueError(f"the Cognito settings also need {', '.join(unset)}")
+        if self.jwks_stale_ttl_s < self.jwks_cache_ttl_s:
+            raise ValueError("JWKS_STALE_TTL_S must not be less than JWKS_CACHE_TTL_S")
         return self
+
+    @property
+    def cognito_issuer(self) -> str:
+        return (
+            f"https://cognito-idp.{self.cognito_region}.amazonaws.com/{self.cognito_user_pool_id}"
+        )
+
+    @property
+    def jwks_url(self) -> str:
+        return self.cognito_jwks_url or f"{self.cognito_issuer}/.well-known/jwks.json"
 
     def database_dsn_for(self, database: str) -> str:
         """SQLAlchemy asyncpg DSN for `database` on the configured server. Contains the password."""
