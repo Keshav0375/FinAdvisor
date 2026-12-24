@@ -12,7 +12,7 @@ Making these jobs required checks is a branch-protection setting on GitHub, not 
 
 | Job | What it runs |
 | --- | --- |
-| `backend-static` | `poetry check --lock`, `poetry install --with dev` from `backend/poetry.lock`, `ruff check`, `ruff format --check`, `mypy src/`, `python -m src.model_lifecycle` (E0-T4, default env), `scripts/fit_gate.py --check` and `scripts/check_gate_committed.py` (E1-T8, confidence gate thresholds), the ADR-005 gateway policy check in `scripts/` (E0-T6), then `python -m unittest discover -s tests/ci` (the tests of the CI scripts and of this workflow) |
+| `backend-static` | `poetry check --lock`, `poetry install --with dev` from `backend/poetry.lock`, `ruff check`, `ruff format --check`, `mypy src/`, `python -m src.model_lifecycle` (E0-T4, default env), `scripts/fit_gate.py --check` and `scripts/check_gate_committed.py` (E1-T8, confidence gate thresholds; they are fitted on a DEMO set until E5-T3), the ADR-005 gateway policy check in `scripts/` (E0-T6), then `python -m unittest discover -s tests/ci` (the tests of the CI scripts and of this workflow) |
 | `backend-unit` | same install, `pytest -m "not integration"` |
 | `backend-integration` | service containers `pgvector/pgvector:0.8.5-pg17` and `apache/kafka:4.4.0` (health checks, so the job waits for healthy), `postgresql-client-17` (from the PostgreSQL apt repository), `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh` |
 | `compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
