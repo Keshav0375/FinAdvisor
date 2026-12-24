@@ -18,6 +18,7 @@ from structlog.testing import capture_logs
 
 from src.auth.principal import Principal, scope_session
 from src.config import Settings
+from src.db.session import build_engine
 from src.retrieval import retriever
 from src.retrieval.interfaces import EmbedUnavailable, InputType, RetrievalResult
 from tests.integration.rls_support import World, password
@@ -272,6 +273,31 @@ async def test_other_database_errors_propagate(world: World, conn: asyncpg.Conne
     async with _as_app(world, world.a) as session:
         with pytest.raises(DBAPIError):
             await _retrieve(session, world.a, embedder=FakeEmbedder(dim=3))
+
+
+async def test_database_errors_do_not_carry_the_query(
+    world: World, conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _chunk(conn, world.a, "custody rules")
+    url = _admin_url()
+    for name, value in (
+        ("DB_HOST", url.host),
+        ("DB_PORT", str(url.port)),
+        ("DB_NAME", world.database),
+        ("DB_USER", "fa_app"),
+        ("DB_PASSWORD", password("fa_app")),
+    ):
+        monkeypatch.setenv(name, str(value))
+    sessions = build_engine(Settings(_env_file=None))  # type: ignore[call-arg]
+    async with sessions() as session:
+        scope_session(session, _principal(world.a))
+        with pytest.raises(DBAPIError) as raised:
+            # A vector of the wrong size fails the statement that also binds the query.
+            await _retrieve(
+                session, world.a, query="private client question", embedder=FakeEmbedder(dim=3)
+            )
+    await sessions.kw["bind"].dispose()
+    assert "private client question" not in str(raised.value)
 
 
 async def test_unknown_guc_is_logged_and_ignored(

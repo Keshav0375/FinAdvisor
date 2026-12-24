@@ -39,7 +39,7 @@ FORMER_REQUIRES_DB = {
 ADDED_INTEGRATION = {
     "integration/test_kafka_reachable.py": 1,
     "helpers/test_race_harness.py": 1,
-    "integration/test_retrieval_sql.py": 15,
+    "integration/test_retrieval_sql.py": 16,
     "integration/test_v3_schema.py": 6,
     "integration/test_leak_matrix.py": 29,
     "integration/test_rls_roles.py": 23,
