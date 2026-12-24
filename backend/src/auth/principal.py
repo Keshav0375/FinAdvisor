@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.auth.jwt import CognitoVerifier, Identity, build_verifier
 from src.config import Settings
-from src.errors import AuthenticationError, AuthUnavailableError
+from src.errors import AuthenticationError, AuthUnavailableError, WrongCellError
 from src.observability.tracing import user_hash
 
 _bearer = HTTPBearer(auto_error=False)
@@ -32,8 +32,9 @@ _SET = text(_SET_SQL)
 # The lookup alone also sets app.idp_sub, which the policy users_lookup (0004) reads.
 _SET_LOOKUP = text(_SET_SQL + ", set_config('app.idp_sub', :idp_sub, true)")
 _USER = text(
-    "SELECT id, role, tier, jurisdictions FROM users "
-    "WHERE tenant_id = :tenant_id AND idp_sub = :idp_sub"
+    "SELECT u.id, u.role, u.tier, u.jurisdictions, t.home_cell "
+    "FROM users u JOIN tenants t ON t.id = u.tenant_id "
+    "WHERE u.tenant_id = :tenant_id AND u.idp_sub = :idp_sub"
 )
 
 
@@ -45,6 +46,7 @@ class Principal:
     role: str
     tier: int
     jurisdictions: tuple[str, ...]
+    home_cell: str = ""  # tenants.home_cell; unset matches no cell, so get_principal refuses it
 
 
 class PrincipalCache:
@@ -74,6 +76,7 @@ class PrincipalCache:
 class Auth:
     verifier: CognitoVerifier
     cache: PrincipalCache
+    home_cell: str  # the running cell (HOME_CELL)
 
 
 def build_auth(settings: Settings) -> Auth | None:
@@ -82,7 +85,7 @@ def build_auth(settings: Settings) -> Auth | None:
     if verifier is None:
         return None
     cache = PrincipalCache(settings.principal_cache_ttl_s, settings.principal_cache_max_entries)
-    return Auth(verifier, cache)
+    return Auth(verifier, cache, settings.home_cell)
 
 
 async def _load(db: async_sessionmaker[AsyncSession], identity: Identity) -> Principal | None:
@@ -94,7 +97,13 @@ async def _load(db: async_sessionmaker[AsyncSession], identity: Identity) -> Pri
     if row is None:
         return None
     return Principal(
-        identity.tenant_id, row.id, identity.sub, row.role, row.tier, tuple(row.jurisdictions)
+        identity.tenant_id,
+        row.id,
+        identity.sub,
+        row.role,
+        row.tier,
+        tuple(row.jurisdictions),
+        row.home_cell,
     )
 
 
@@ -121,6 +130,9 @@ async def get_principal(
         "user_hash": user_hash(str(principal.user_id)),
     }
     structlog.contextvars.bind_contextvars(**request.state.log_ids)
+    # After the cache, and before any request session: the lookup is the only query (arch 05 5.7).
+    if principal.home_cell != auth.home_cell:
+        raise WrongCellError("tenant is homed in another cell")
     return principal
 
 

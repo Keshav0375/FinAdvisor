@@ -15,6 +15,10 @@ PLACEHOLDER_SECRETS = frozenset({"replace_me", "changeme", "change-me", "placeho
 # Hosts where a plain-http LLM endpoint is allowed (local test servers); security floor, not a knob.
 LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
+# Cell ids prefix every new id (src/ids.py), so they hold no "_".
+CELL_ID_PATTERN = r"[a-z0-9-]+"
+DEFAULT_HOME_CELL = "use1-a"
+
 MODEL_LIFECYCLE_SOURCE_URL = "https://platform.claude.com/docs/en/about-claude/model-deprecations"
 
 
@@ -88,6 +92,10 @@ class Settings(BaseSettings):
 
     # HTTP server (the `api` entrypoint); PORT is the Cloud Run convention
     port: int = _env("PORT", default=8000, gt=0, le=65535)
+
+    # The cell this process runs in (ADR-049). It must be in src/cells/directory.json, and only
+    # tenants homed here are served (others get 421).
+    home_cell: str = _env("HOME_CELL", default=DEFAULT_HOME_CELL, pattern=rf"^{CELL_ID_PATTERN}$")
 
     # LLM (model ids are checked against LIFECYCLE_TABLE above by src/model_lifecycle.py)
     anthropic_api_key: SecretStr = _env("ANTHROPIC_API_KEY")

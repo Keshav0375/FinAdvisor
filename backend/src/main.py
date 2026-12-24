@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from src.auth.principal import build_auth
+from src.cells import load_directory
 from src.config import Settings
 from src.db.rls import UnsafeRoleError, assert_role_safe
 from src.db.session import build_engine
@@ -19,7 +20,9 @@ from src.errors import (
     AuthenticationError,
     AuthorizationError,
     AuthUnavailableError,
+    DirectoryInvalid,
     FinAdvisorError,
+    WrongCellError,
 )
 from src.observability.logging import RequestContextMiddleware, configure_logging
 from src.observability.tracing import init_tracing
@@ -34,6 +37,7 @@ _ERROR_STATUS_MAP: dict[type[FinAdvisorError], int] = {
 _AUTH_ERRORS: dict[type[FinAdvisorError], tuple[int, str, str, bool]] = {
     AuthenticationError: (401, "UNAUTHENTICATED", "Authentication is required.", False),
     AuthUnavailableError: (503, "UNAVAILABLE", "Authentication is temporarily unavailable.", True),
+    WrongCellError: (421, "WRONG_CELL", "This request was sent to the wrong cell.", False),
 }
 
 
@@ -43,6 +47,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     settings = Settings()
     app.state.settings = settings
+
+    if settings.home_cell not in load_directory():
+        log.error("startup_refused_unknown_cell", home_cell=settings.home_cell)
+        raise DirectoryInvalid("HOME_CELL is not in the cell directory")
 
     app.state.db = build_engine(settings)
     log.info(

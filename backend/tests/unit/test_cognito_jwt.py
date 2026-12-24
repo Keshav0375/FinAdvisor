@@ -382,7 +382,7 @@ def test_bad_auth_settings_are_refused(
 
 
 def _principal(sub: str) -> Principal:
-    return Principal(TENANT, uuid.uuid4(), sub, "advisor", 2, ("US",))
+    return Principal(TENANT, uuid.uuid4(), sub, "advisor", 2, ("US",), "use1-a")
 
 
 def test_principal_cache_expires_and_is_bounded() -> None:

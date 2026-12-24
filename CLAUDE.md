@@ -23,7 +23,7 @@ Changes to this stack require explicit human approval:
 | Backend | Python | 3.12 |
 | Framework | FastAPI | latest |
 | ORM | SQLAlchemy (async) | 2.x |
-| Database | PostgreSQL + pgvector | 16 |
+| Database | PostgreSQL + pgvector | 17 |
 | Agent | Anthropic SDK (direct) | latest |
 | LLM Gateway | None (Anthropic direct); Kong returns in E2 | n/a |
 | Observability | Langfuse Cloud (ADR-018; not self-hosted) | n/a |
