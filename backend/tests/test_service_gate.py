@@ -43,6 +43,7 @@ ADDED_INTEGRATION = {
     "helpers/test_race_harness.py": 1,
     "integration/test_retrieval_sql.py": 16,
     "integration/test_v3_schema.py": 6,
+    "integration/test_answer_cache.py": 14,
     "integration/test_leak_matrix.py": 29,
     "integration/test_rls_roles.py": 23,
     "integration/test_wrong_cell.py": 2,

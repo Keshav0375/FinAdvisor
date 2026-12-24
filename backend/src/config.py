@@ -166,6 +166,8 @@ class Settings(BaseSettings):
     readiness_timeout_s: float = _env("READINESS_TIMEOUT_S", default=2.0, gt=0)
     # Seconds /readyz serves its last result (also a failing one) before probing again.
     readiness_cache_ttl_s: float = _env("READINESS_CACHE_TTL_S", default=5.0, gt=0)
+    # Seconds a cached answer can be served (arch 12.6).
+    answer_cache_ttl_s: int = _env("ANSWER_CACHE_TTL_S", default=86400, gt=0)
 
     # PII
     pii_mode: str = _env("PII_MODE", default="regex")
