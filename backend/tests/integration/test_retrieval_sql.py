@@ -194,6 +194,13 @@ async def _current(session: AsyncSession, name: str) -> str:
     return str(await session.scalar(text("SELECT current_setting(:name)"), {"name": name}))
 
 
+async def _set_custom(session: AsyncSession) -> None:
+    for name, value in _CUSTOM.items():
+        await session.execute(
+            text("SELECT set_config(:name, :value, true)"), {"name": name, "value": value}
+        )
+
+
 async def _assert_untouched(session: AsyncSession, ids: dict[str, uuid.UUID]) -> None:
     """The caller's settings are what they were, and the session still reads under RLS."""
     for name, value in _CUSTOM.items():
@@ -210,10 +217,7 @@ async def test_degrades_to_fts_only(
 ) -> None:
     found = await _chunk(conn, world.a, "custody rules")
     async with _as_app(world, world.a) as session:
-        for name, value in _CUSTOM.items():
-            await session.execute(
-                text("SELECT set_config(:name, :value, true)"), {"name": name, "value": value}
-            )
+        await _set_custom(session)
         healthy = await _retrieve(session, world.a)
         assert not healthy.degraded
         await _assert_untouched(session, world.a)
@@ -230,6 +234,37 @@ async def test_degrades_to_fts_only(
         assert late.degraded and late.passages[0].retrieval_degraded
         assert _ids(late) == {found} and late.passages[0].rrf == pytest.approx(1 / 61)
         await _assert_untouched(session, world.a)
+
+
+async def test_both_legs_time_out(
+    world: World, conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _chunk(conn, world.a, "custody rules")
+    for leg in ("_DENSE", "_FTS"):
+        slow = getattr(retriever, leg).replace(
+            "upper_inf(system_range)", "upper_inf(system_range) AND pg_sleep(2) IS NOT NULL"
+        )
+        monkeypatch.setattr(retriever, leg, slow)
+    async with _as_app(world, world.a) as session:
+        await _set_custom(session)
+        with pytest.raises(DBAPIError, match="statement timeout"):
+            await _retrieve(session, world.a, RETRIEVAL_TIMEOUT_MS="300")
+        await _assert_untouched(session, world.a)
+
+
+async def test_ef_search_is_set_for_the_dense_leg(
+    world: World, conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _chunk(conn, world.a, "custody rules")
+    # The dense leg finds its row only while the setting has the configured value.
+    probe = retriever._DENSE.replace(
+        "upper_inf(system_range)",
+        "upper_inf(system_range) AND current_setting('hnsw.ef_search', true) = '123'",
+    )
+    monkeypatch.setattr(retriever, "_DENSE", probe)
+    async with _as_app(world, world.a) as session:
+        result = await _retrieve(session, world.a, HNSW_EF_SEARCH="123")
+    assert [p.rrf for p in result.passages] == pytest.approx([2 / 61])
 
 
 async def test_other_database_errors_propagate(world: World, conn: asyncpg.Connection) -> None:
