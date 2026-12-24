@@ -1,4 +1,4 @@
-"""Voyage embeddings over REST, with a sha256 cache for document vectors (arch 12.6).
+"""Voyage embeddings and rerank over REST; document vectors are cached by sha256 (arch 12.6).
 
 The text of an error holds a status or a class name only: never the key or a response body.
 """
@@ -34,6 +34,10 @@ class EmbedDimMismatch(Exception):  # noqa: N818 (the name is the ticket's)
     """Voyage returned a vector whose length is not EMBED_DIM."""
 
 
+class RerankUnavailable(Exception):  # noqa: N818 (the name is the ticket's)
+    """The rerank provider failed for good; retrieval keeps the RRF order."""
+
+
 class VoyageError(Exception):
     """A Voyage request failed for good."""
 
@@ -44,11 +48,13 @@ async def voyage_post(
     path: str,
     body: dict[str, Any],
     timeout_s: float,
+    max_attempts: int | None = None,
 ) -> Any:
     """POST `body` to the Voyage endpoint `path` and return the decoded JSON.
 
     429, 5xx, transport and decoding errors are retried with jittered exponential backoff;
-    `timeout_s` bounds the whole call, retries included. Raises VoyageError.
+    `timeout_s` bounds the whole call, retries included. `max_attempts` overrides
+    VOYAGE_MAX_ATTEMPTS. Raises VoyageError.
     """
     if settings.voyage_api_key is None:
         raise VoyageError("VOYAGE_API_KEY is not set")
@@ -57,7 +63,7 @@ async def voyage_post(
     failure = ""
     try:
         async with asyncio.timeout(timeout_s):
-            for attempt in range(settings.voyage_max_attempts):
+            for attempt in range(max_attempts or settings.voyage_max_attempts):
                 if attempt:
                     delay = settings.voyage_backoff_ms / 1000 * 2 ** (attempt - 1)
                     await asyncio.sleep(delay * random.uniform(0.5, 1.5))
@@ -80,6 +86,11 @@ async def voyage_post(
 
 def cache_key(text: str, model: str) -> str:
     return f"{hashlib.sha256(text.encode()).hexdigest()}:{model}"
+
+
+def _finite(x: object) -> bool:
+    # Not math.isfinite, which overflows on a huge int; NaN and inf fail this comparison.
+    return type(x) in (int, float) and abs(x) <= sys.float_info.max  # type: ignore[arg-type]
 
 
 class EmbeddingCache(Protocol):
@@ -177,6 +188,44 @@ class VoyageClient:
         except VoyageError as exc:
             raise EmbedUnavailable(str(exc)) from None
 
+    async def rerank(self, query: str, docs: list[str]) -> list[tuple[int, float]]:
+        """(index into `docs`, relevance score), one per document, in the order of the reply.
+
+        One try only, bounded by RERANK_TIMEOUT_MS. Raises RerankUnavailable.
+        """
+        if not docs:
+            return []
+        model = self._settings.rerank_model
+        try:
+            body = await voyage_post(
+                self._http,
+                self._settings,
+                "rerank",
+                {"query": query, "documents": docs, "model": model},
+                self._settings.rerank_timeout_ms / 1000,
+                max_attempts=1,
+            )
+        except VoyageError as exc:
+            raise RerankUnavailable(str(exc)) from None
+        invalid = RerankUnavailable("Voyage rerank failed: unexpected response")
+        try:
+            tokens = int(body["usage"]["total_tokens"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise invalid from None
+        # Recorded first: the call is paid for even when its scores are rejected below.
+        if self._on_spend:
+            self._on_spend(PROVIDER, model, tokens)
+        try:
+            pairs = [(item["index"], item["relevance_score"]) for item in body["data"]]
+        except (KeyError, TypeError):
+            raise invalid from None
+        if not (
+            all(type(index) is int and _finite(score) for index, score in pairs)
+            and sorted(index for index, _ in pairs) == list(range(len(docs)))
+        ):
+            raise invalid
+        return [(index, float(score)) for index, score in pairs]
+
     def _batches[T](self, items: list[T]) -> list[list[T]]:
         size = self._settings.embed_batch_size
         return [items[start : start + size] for start in range(0, len(items), size)]
@@ -228,8 +277,7 @@ class VoyageClient:
         return (
             isinstance(vector, list)
             and len(vector) == self._settings.embed_dim
-            # Not math.isfinite, which overflows on a huge int; NaN and inf fail this comparison.
-            and all(type(x) in (int, float) and abs(x) <= sys.float_info.max for x in vector)
+            and all(_finite(x) for x in vector)
         )
 
     async def _read(self, key: str) -> list[float] | None:
