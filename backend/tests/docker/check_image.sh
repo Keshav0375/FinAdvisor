@@ -112,7 +112,7 @@ echo "ok: unknown entrypoint command exits 2"
 # reached through the host gateway). The readiness probe goes over TCP: during first-start
 # initialisation Postgres only listens on its socket, so pg_isready would report ready too early.
 # --rm removes the container once it is stopped.
-PG_IMAGE="${PG_IMAGE:-pgvector/pgvector:0.8.5-pg16}"
+PG_IMAGE="${PG_IMAGE:-pgvector/pgvector:0.8.5-pg17}"
 PG_CONTAINER="fa-check-pg-$$"
 trap 'docker stop "$PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
 docker run -d --rm --name "$PG_CONTAINER" -e POSTGRES_PASSWORD=check-pass -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
@@ -134,5 +134,5 @@ for attempt in 1 2; do
   fi
 done
 version="$(docker exec "$PG_CONTAINER" psql -U postgres -d finadvisor_check -Atc 'SELECT version_num FROM alembic_version')"
-[ "$version" = "0001" ] || fail "alembic_version is '$version', expected 0001"
-echo "ok: jobs migrate exits 0 on an empty database, twice, at revision 0001"
+[ "$version" = "0002" ] || fail "alembic_version is '$version', expected 0002"
+echo "ok: jobs migrate exits 0 on an empty database, twice, at revision 0002"

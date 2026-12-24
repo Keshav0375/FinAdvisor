@@ -13,7 +13,7 @@ in E1 and later epics.
 | `backend/src/observability/` | structlog setup and the Langfuse SDK 5.x tracing wrapper (E0-T8). |
 | `backend/src/model_lifecycle.py` | Retired-model check run in CI (E0-T4). |
 | `backend/src/pii/` | Redactor interface and regex fallback, used by the tracing masker. `redactor.py` and `PII_MODE` (the DLP mode) are pruned later. |
-| `backend/migrations/`, `backend/db/schema.sql`, `backend/alembic.ini` | Baseline schema, revision `0001`. |
+| `backend/migrations/`, `backend/db/schema.sql`, `backend/alembic.ini` | Baseline v2 schema (revision `0001`) and the v3 tables (`0002`, E1-T2); `schema.sql` is the baseline only. |
 | `backend/tests/` | Tests of the above, the helpers in `tests/helpers/` (HTTP replay, race harness, Kafka stop, OTLP sink) and the Docker image check. |
 | `backend/Dockerfile`, `backend/pyproject.toml`, `backend/poetry.lock`, `backend/ruff.toml` | Image and tooling of the backend. |
 | `docker-compose.yml`, `docker-compose.override.yml`, `.env.example`, `.env.integration` | Local stack: postgres, kafka, migrate, api. |

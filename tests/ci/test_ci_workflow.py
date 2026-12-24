@@ -101,7 +101,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         block = job_block("backend-integration")
         for needle in (
             'REQUIRE_SERVICES: "1"',
-            "postgresql-client-16",
+            "postgresql-client-17",
             "scripts/check_pg_major.sh",
             "python -m src.entrypoint jobs migrate",
             "pytest -m integration",

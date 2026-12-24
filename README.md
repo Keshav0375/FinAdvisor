@@ -11,7 +11,7 @@ base. See [docs/repo-layout.md](docs/repo-layout.md) for what stays and why.
 ## What runs today
 
 ```
-docker compose up -d --wait     postgres (pgvector 16), kafka, migrate (one-shot), api
+docker compose up -d --wait     postgres (pgvector, PostgreSQL 17), kafka, migrate (one-shot), api
   api  GET /healthz             liveness, no dependencies
   api  GET /readyz              readiness: database reachable (cached, bounded by a timeout)
 ```
@@ -19,7 +19,7 @@ docker compose up -d --wait     postgres (pgvector 16), kafka, migrate (one-shot
 | Layer | Technology |
 |-------|-----------|
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.x async |
-| Database | PostgreSQL 16 + pgvector, Alembic migrations |
+| Database | PostgreSQL 17 + pgvector, Alembic migrations |
 | Events | Kafka (compose service, used by later epics) |
 | LLM access | Anthropic SDK client built at startup (agent code arrives in E1+) |
 | Observability | structlog, Langfuse Cloud tracing (off unless `LANGFUSE_ENABLED=true`) |
@@ -42,6 +42,12 @@ Host ports bind to `127.0.0.1` and come from `POSTGRES_HOST_PORT`, `KAFKA_HOST_P
 (`docker compose -p other up`) needs only different values. `up --wait` waits
 `COMPOSE_WAIT_TIMEOUT_S` seconds (default 300).
 
+A local database volume made by the PostgreSQL 16 image does not start on PostgreSQL 17
+(`postgres` exits with "database files are incompatible with server"). If you do not need
+its data, `docker compose down -v` removes it (and the Kafka data), then `up` builds a new one. To
+keep it, run the new stack under another project name (`docker compose -p finadvisor17 up -d --wait`),
+or first dump the data with the old `pgvector/pgvector:0.8.5-pg16` image.
+
 ## Entrypoints and migrations
 
 ```bash
@@ -50,8 +56,9 @@ python -m src.entrypoint api            # serve the API: 0.0.0.0, one uvicorn pr
 python -m src.entrypoint jobs migrate   # alembic upgrade head on the configured database
 ```
 
-`jobs migrate` builds an empty database up to the schema in `backend/db/schema.sql` (revision
-`0001`); run it before the first `api`. Any other command exits 2 with usage. Migrations live in
+`jobs migrate` brings the database to the newest revision; run it before the first `api`. Revision
+`0001` is the v2 schema of `backend/db/schema.sql`; `0002` adds the v3 tables and renames the v2
+`documents` and `chunks` to `v2_documents` and `v2_chunks`, keeping their rows. Any other command exits 2 with usage. Migrations live in
 `backend/migrations/`; the database URL is never in `alembic.ini`, it comes from the settings.
 Compose runs `migrate` on the runtime image after Postgres is healthy, and `api` starts only
 once it exited 0.
