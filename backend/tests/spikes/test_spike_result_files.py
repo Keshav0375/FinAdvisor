@@ -40,3 +40,29 @@ def test_s_v1_has_numbers_and_verdict() -> None:
         need = re.search(r"\b([\d,]+) tokens needed\b", results[2])
         assert free and need, "PASS without the free-tier numbers"
         assert int(need[1].replace(",", "")) <= int(free[1].replace(",", "")), "free tier too small"
+
+
+def test_s_c2_has_claim_names_and_verdict() -> None:
+    text = (SPIKES_DIR / "S-C2.md").read_text(encoding="utf-8")
+
+    def line(pattern: str) -> None:
+        assert re.search(pattern, text, flags=re.MULTILINE), f"missing: {pattern}"
+
+    # Claims table: claim | ID token | access token.
+    line(r"^\| `custom:tenant_id` \| yes \| no\b")
+    line(r"^\| `custom:role` \| yes \| no\b")
+    line(r"^\| `token_use` \| `id` \| `access` \|")
+    line(r"^\| `aud` \| app client ID \|")
+    line(r"^\| `client_id` \| .+ \| app client ID \|")
+    line(r"`https://cognito-idp\.<Region>\.amazonaws\.com/<userPoolId>`")
+    line(
+        r"^Token for E1-T4: ID token\. .*signature.*`iss`.*`aud`.*`token_use=id`.*`exp`"
+        r".*`custom:tenant_id`"
+    )
+    # Same email in two tenants: one row per sign-in setup, with its outcome.
+    line(r"^\| Email as username .*`UsernameExistsException`")
+    line(r"^\| Email alias .*`AliasExistsException`")
+    line(r"^\| Distinct usernames.*\bsucceeds\b.*[Ii]nference")
+    line(r"^Verdict: (PASS|FAIL) \(docs only, not run\)")
+    line(r"^Fallback: (none needed\b|.*\bverifies the (ID|access) token\b)")
+    line(r"UNVERIFIED \(docs only\).*no AWS account")
