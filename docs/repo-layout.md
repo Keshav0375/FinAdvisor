@@ -18,7 +18,7 @@ in E1 and later epics.
 | `backend/Dockerfile`, `backend/pyproject.toml`, `backend/poetry.lock`, `backend/ruff.toml` | Image and tooling of the backend. |
 | `docker-compose.yml`, `docker-compose.override.yml`, `.env.example`, `.env.integration` | Local stack: postgres, kafka, migrate, api. |
 | `.github/workflows/ci.yml`, `.gitleaks.toml`, `.trivyignore`, `ci/pg_major` | CI gate (E0-T13, E0-T14). |
-| `.github/workflows/epic-flow.yml`, `pr-ticket.yml`, `.github/scripts/epic_flow.py` | Board automation: PR to ticket link, next epic start. |
+| `.github/workflows/epic-flow.yml`, `pr-ticket.yml`, `.github/scripts/epic_flow.py` | Board automation: PR to ticket link, one ticket in progress at a time, next epic start. |
 | `scripts/` | the ADR-005 gateway policy guard, `check_pg_major.sh`, `check_no_skips.sh`. |
 | `tests/ci/`, `tests/compose/` | Stdlib tests of the CI scripts and workflow, and the compose acceptance check. |
 | `Makefile`, `pyproject.toml`, `poetry.lock` | Test entry points and the root tooling environment. |
