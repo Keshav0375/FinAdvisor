@@ -1,12 +1,15 @@
 """Tests of the one-ticket-at-a-time rule in .github/scripts/epic_flow.py. No network."""
 import importlib.util
 import pathlib
+import sys
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[2] / ".github/scripts/epic_flow.py"
 spec = importlib.util.spec_from_file_location("epic_flow", SCRIPT)
 epic_flow = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode, _old = True, sys.dont_write_bytecode  # test_ci_workflow reads every file in .github as text
 spec.loader.exec_module(epic_flow)
+sys.dont_write_bytecode = _old
 moves = epic_flow.ticket_moves
 
 READY, WORK, DEV, DONE = (True, "Ready"), (True, "In progress"), (True, "Dev complete"), (False, "Closed")
