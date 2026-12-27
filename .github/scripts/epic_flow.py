@@ -3,6 +3,8 @@
 One epic is In progress at a time, in ORDER. The "Ticket board" view shows only that epic's tickets.
 When every sub-issue of the active epic is closed, the epic is set to Closed (the project's
 auto-close workflow then closes the issue) and the next epic in ORDER becomes In progress.
+One ticket is In progress at a time. When there is none, the first Ready ticket of the active epic
+starts. The queue is the sub-issue order on the epic issue: drag sub-issues there to change it.
 Items with no Status get Ready (closed issues get Closed). Safe to run again at any time.
 Needs GH_TOKEN with the project and repo scopes.
 """
@@ -14,8 +16,8 @@ import sys
 
 OWNER, REPO, PROJECT = "Keshav0375", "FinAdvisor", "PVT_kwHOBTMg2M4BqpYO"
 TICKET_VIEW = "Ticket board"
-# Epic issue numbers in work order (fewest waits on later epics first).
-ORDER = [1, 356, 355, 361, 357, 358, 359, 354, 360]  # E0 E16 E15 E21 E17 E18 E19 E14 E20
+# Epic issue numbers in work order.
+ORDER = [1, 356, 355, 361, 357, 358, 359, 354, 360]  # E0 to E8
 
 
 def gql(query, **variables):
@@ -67,6 +69,25 @@ def pr_targets(key_to_num):
     return {n: want for n in nums}
 
 
+def ticket_moves(tickets, queue, started=None):
+    """Status changes that leave exactly one ticket In progress, as {issue number: status}.
+
+    tickets: {number: (is_open, status)}. queue: the active epic's tickets in work order.
+    started: the ticket whose PR was just opened; it wins over a ticket that this script started.
+    """
+    moves = {n: "Closed" for n, (is_open, s) in tickets.items() if not is_open and s == "In progress"}
+    working = [n for n, (is_open, s) in tickets.items() if is_open and s == "In progress"]
+    if working:
+        rank = {n: i for i, n in enumerate(queue)}
+        keep = started if started in working else min(working, key=lambda n: (rank.get(n, len(rank)), n))
+        moves.update({n: "Ready" for n in working if n != keep})
+        return moves
+    first = next((n for n in queue if tickets.get(n) == (True, "Ready")), None)
+    if first is not None:
+        moves[first] = "In progress"
+    return moves
+
+
 RANK = ["Ready", "In progress", "Dev complete", "In review", "Closed"]
 
 
@@ -94,10 +115,13 @@ def main():
         m = re.match(r"\[(Fin-E\d+T\d{2})\]", item["content"]["title"])
         if m:
             keys[m.group(1)] = num
+    started = None
     for num, want in pr_targets(keys).items():
         # never move a ticket backwards (a late "opened" event must not undo Dev complete)
         if num in by_num and RANK.index(want) > RANK.index(status[num] or "Ready"):
             set_status(num, want)
+            if want == "In progress":
+                started = num
 
     def epic_done(epic):
         kids = [i for i in items if (i["content"]["parent"] or {}).get("number") == epic]
@@ -112,6 +136,15 @@ def main():
             set_status(epic, "In progress")
         elif status[epic] == "In progress":
             set_status(epic, "Ready")
+
+    queue = []
+    if active:
+        epic_issue = gql('query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){'
+                         'subIssues(first:100){nodes{number}}}}}', o=OWNER, r=REPO, n=active)["repository"]["issue"]
+        queue = [k["number"] for k in epic_issue["subIssues"]["nodes"]]
+    tickets = {n: (i["content"]["state"] == "OPEN", status[n]) for n, i in by_num.items() if n not in ORDER}
+    for num, name in ticket_moves(tickets, queue, started).items():
+        set_status(num, name)
 
     view = next((v["id"] for v in meta["views"]["nodes"] if v["name"] == TICKET_VIEW), None)
     flt = f'level:Task parent-issue:"{OWNER}/{REPO}#{active}"' if active else "level:Task"
