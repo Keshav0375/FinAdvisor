@@ -134,6 +134,7 @@ async def test_readyz_ok_when_model_only_deprecated(
     client_for: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("AUX_MODEL", DEPRECATED_ID)
+    monkeypatch.setenv("RERANK_MODEL", DEPRECATED_ID)
     client, _ = client_for("ok")
     response = await client.get("/readyz")
     assert response.status_code == 200

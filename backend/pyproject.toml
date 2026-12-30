@@ -20,7 +20,6 @@ google-cloud-dlp = ">=3.0.0"
 pgvector = ">=0.3.0"
 # Cognito token verification (backend/src/auth); exact pin: its past CVEs were in PyJWKClient.
 pyjwt = {version = "2.15.1", extras = ["crypto"]}
-# Voyage is called over its REST API: the voyageai package needs pillow (CVE-2026-137940, no fix).
 httpx = "0.28.1"
 boto3 = "1.45.8"
 # SQLAlchemy asyncio needs it; declared so Poetry also installs it on Apple Silicon (arm64).

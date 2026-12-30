@@ -135,6 +135,7 @@ async def test_cache_breakpoint(role: str) -> None:
 async def test_model_matches_route(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
     for name, model in ROLE_MODELS.items():
         monkeypatch.setenv(f"{name.upper()}_MODEL", model)
+    monkeypatch.setenv("RERANK_MODEL", ROLE_MODELS["aux"])
     settings = build_settings()
     capture = Capture()
     gateway = gateway_over(settings, capture)

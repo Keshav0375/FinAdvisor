@@ -1,4 +1,4 @@
-"""Embeddings through Kong (arch 12.6, ADR-056); Voyage rerank until E2-T9.
+"""Embeddings through Kong (arch 12.6, ADR-056).
 
 Document vectors are cached by sha256, model and dim.
 
@@ -12,7 +12,6 @@ import hashlib
 import json
 import random
 import sys
-from collections.abc import Callable
 from typing import Any, Protocol
 
 import boto3
@@ -24,57 +23,15 @@ from src.config import Settings
 from src.llm_gateway.types import KongPost
 from src.retrieval.interfaces import EmbedUnavailable
 
-PROVIDER = "voyage"
 CACHE_PREFIX = "embeddings/"
 # The largest halfvec value; the SQL cast refuses a larger one.
 _HALFVEC_MAX = 65504
-
-# (provider, model, tokens) of one live call; the ledger of E2-T3 hangs off it.
-SpendCallback = Callable[[str, str, int], None]
 
 log = structlog.get_logger()
 
 
 class EmbedDimMismatch(Exception):  # noqa: N818 (the name is the ticket's)
     """An embedding vector's length is not EMBED_DIM."""
-
-
-class RerankUnavailable(Exception):  # noqa: N818 (the name is the ticket's)
-    """The rerank provider failed for good; retrieval keeps the RRF order."""
-
-
-class VoyageError(Exception):
-    """A Voyage request failed for good."""
-
-
-async def voyage_post(
-    http: httpx.AsyncClient,
-    settings: Settings,
-    path: str,
-    body: dict[str, Any],
-    timeout_s: float,
-) -> Any:
-    """POST `body` to the Voyage endpoint `path` once and return the decoded JSON.
-
-    `timeout_s` bounds the whole call. Raises VoyageError.
-    """
-    if settings.voyage_api_key is None:
-        raise VoyageError("VOYAGE_API_KEY is not set")
-    url = f"{settings.voyage_base_url.rstrip('/')}/{path}"
-    headers = {"Authorization": f"Bearer {settings.voyage_api_key.get_secret_value().strip()}"}
-    try:
-        async with asyncio.timeout(timeout_s):
-            response = await http.post(url, json=body, headers=headers, timeout=timeout_s)
-        if response.status_code == 200:
-            return response.json()
-        failure = f"HTTP {response.status_code}"
-    except TimeoutError:
-        failure = "deadline exceeded"
-    except httpx.RequestError as exc:  # transport and body decoding
-        failure = type(exc).__name__
-    except ValueError:
-        failure = "response is not JSON"
-    raise VoyageError(f"Voyage {path} failed: {failure}")
 
 
 def cache_key(text: str, model: str, dim: int) -> str:
@@ -147,59 +104,6 @@ class S3EmbeddingCache:
             return None
         vector: list[float] = json.loads(response["Body"].read())
         return vector
-
-
-class VoyageClient:
-    """Voyage rerank only; E2-T9 removes it."""
-
-    def __init__(
-        self,
-        settings: Settings,
-        http: httpx.AsyncClient,
-        cache: EmbeddingCache,
-        on_spend: SpendCallback | None = None,
-    ) -> None:
-        self._settings = settings
-        self._http = http
-        self._cache = cache
-        self._on_spend = on_spend
-
-    async def rerank(self, query: str, docs: list[str]) -> list[tuple[int, float]]:
-        """(index into `docs`, relevance score), one per document, in the order of the reply.
-
-        One try only, bounded by RERANK_TIMEOUT_MS. Raises RerankUnavailable.
-        """
-        if not docs:
-            return []
-        model = self._settings.rerank_model
-        try:
-            body = await voyage_post(
-                self._http,
-                self._settings,
-                "rerank",
-                {"query": query, "documents": docs, "model": model},
-                self._settings.rerank_timeout_ms / 1000,
-            )
-        except VoyageError as exc:
-            raise RerankUnavailable(str(exc)) from None
-        invalid = RerankUnavailable("Voyage rerank failed: unexpected response")
-        try:
-            tokens = int(body["usage"]["total_tokens"])
-        except (KeyError, TypeError, ValueError, OverflowError):
-            raise invalid from None
-        # Recorded first: the call is paid for even when its scores are rejected below.
-        if self._on_spend:
-            self._on_spend(PROVIDER, model, tokens)
-        try:
-            pairs = [(item["index"], item["relevance_score"]) for item in body["data"]]
-        except (KeyError, TypeError):
-            raise invalid from None
-        if not (
-            all(type(index) is int and _finite(score) for index, score in pairs)
-            and sorted(index for index, _ in pairs) == list(range(len(docs)))
-        ):
-            raise invalid
-        return [(index, float(score)) for index, score in pairs]
 
 
 class EmbedClient:

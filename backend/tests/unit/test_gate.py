@@ -19,7 +19,7 @@ from tests.spikes import IN_CHECKOUT, REPO_ROOT
 CONFIG = GateConfig(
     GATE_SCORE_MIN=0.5,
     GATE_GAP_MIN=0.25,
-    rerank_model="rerank-3-lite",
+    rerank_model="gpt-6-luna",
     fitted_on="sha256:unit",
     demo_set=True,
     precision=1.0,
@@ -100,7 +100,7 @@ def test_partly_missing_rerank_scores_refuse(scores: list[float | None]) -> None
 def test_committed_config_loads_and_is_labelled_demo() -> None:
     config = load_config()
     assert config.demo_set is True
-    assert config.rerank_model == "rerank-3-lite"
+    assert config.rerank_model == "gpt-6-luna"
     assert config.fitted_on.startswith("sha256:")
 
 
@@ -164,9 +164,11 @@ def test_stale_thresholds_detected(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setenv("RERANK_MODEL", load_config().rerank_model)
+    monkeypatch.setenv("AUX_MODEL", load_config().rerank_model)
     fresh = run()
     assert fresh.returncode == 0, fresh.stderr
     monkeypatch.setenv("RERANK_MODEL", "rerank-unit-other")
+    monkeypatch.setenv("AUX_MODEL", "rerank-unit-other")
     stale = run()
     assert stale.returncode == 1
     assert "rerank-unit-other" in stale.stderr
