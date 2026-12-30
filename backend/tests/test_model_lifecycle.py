@@ -162,7 +162,8 @@ class TestCliConfigErrors:
     def test_missing_env_prints_one_line_with_names_and_exits_1(self, tmp_path: Path) -> None:
         # Real process: a missing required key must not end in a traceback. It runs outside
         # backend/ so a developer's local backend/.env cannot supply the key.
-        env = {key: value for key, value in os.environ.items() if key != "ANTHROPIC_API_KEY"}
+        absent = {"DB_PASSWORD", "ANTHROPIC_API_KEY"}
+        env = {key: value for key, value in os.environ.items() if key not in absent}
         env["PYTHONPATH"] = str(BACKEND_DIR)
         result = subprocess.run(
             [sys.executable, "-m", "src.model_lifecycle"],
@@ -174,7 +175,7 @@ class TestCliConfigErrors:
         )
         assert result.returncode == 1
         assert result.stdout == ""
-        assert result.stderr == "model-lifecycle: config invalid: ANTHROPIC_API_KEY\n"
+        assert result.stderr == "model-lifecycle: config invalid: DB_PASSWORD\n"
 
     def test_invalid_values_are_named_never_printed(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

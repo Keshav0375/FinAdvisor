@@ -1,4 +1,5 @@
-"""Policy tests for .github/workflows/ci-backend.yml, ci-security.yml and ci-compose.yml (E0-T13, E2-T3).
+"""Policy tests for .github/workflows/ci-backend.yml, ci-security.yml, ci-compose.yml and
+ci-kong.yml (E0-T13, E2-T3, E2-T5).
 
 Text-level checks with the standard library only (no YAML parser is installed before the backend
 install step). They pin what the ticket requires: read-only token, SHA-pinned actions, lockfile
@@ -25,7 +26,8 @@ def _read(name: str) -> str:
 BACKEND = _read("ci-backend.yml")
 SECURITY = _read("ci-security.yml")
 COMPOSE = _read("ci-compose.yml")
-FILES = (BACKEND, SECURITY, COMPOSE)
+KONG = _read("ci-kong.yml")
+FILES = (BACKEND, SECURITY, COMPOSE, KONG)
 ALL = "\n".join(FILES)
 
 MOVED_JOBS = (
@@ -37,8 +39,8 @@ MOVED_JOBS = (
     "gitleaks",
     "trivy",
 )
-GATES = ("backend-gate", "security-gate", "compose-gate")
-JOBS = MOVED_JOBS + GATES
+GATES = ("backend-gate", "security-gate", "compose-gate", "kong-gate")
+JOBS = MOVED_JOBS + GATES + ("kong-config", "kong-integration")
 
 
 def job_block(name: str) -> str:
@@ -48,7 +50,7 @@ def job_block(name: str) -> str:
         match = re.search(pattern, text, re.M | re.S)
         if match is not None:
             return match.group(1)
-    raise AssertionError(f"job {name} not found in ci-backend.yml, ci-security.yml or ci-compose.yml")
+    raise AssertionError(f"job {name} not found in ci-backend, ci-security, ci-compose or ci-kong")
 
 
 class WorkflowPolicyTest(unittest.TestCase):
@@ -181,7 +183,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertIn("git --log-opts=HEAD --config .gitleaks.toml", block)
         self.assertNotIn("--exit-code 0", block)
         block = job_block("trivy")
-        self.assertEqual(block.count("--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed"), 2)
+        self.assertEqual(block.count("--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed"), 3)
         for needle in (" fs ", "--target runtime"):
             self.assertIn(needle, block)
 
@@ -205,8 +207,26 @@ class WorkflowPolicyTest(unittest.TestCase):
         """PR 1 of the split (E2-T3): every moved job always runs."""
         for name in MOVED_JOBS:
             self.assertNotRegex(job_block(name), r"(?m)^    (needs|if):", name)
-        self.assertNotRegex(ALL, r"(?m)^  changes:")
-        self.assertNotIn("needs.changes", ALL)
+        moved = "\n".join((BACKEND, SECURITY, COMPOSE))
+        self.assertNotRegex(moved, r"(?m)^  changes:")
+        self.assertNotIn("needs.changes", moved)
+
+    def test_trivy_scans_kong_image(self) -> None:
+        block = job_block("trivy")
+        not_comment = r"(?m)^(?![ \t]*#).*"
+        self.assertRegex(block, not_comment + r"docker build -t finadvisor-kong:scan kong$")
+        self.assertRegex(
+            block,
+            not_comment
+            + r" image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-kong:scan$",
+        )
+
+    def test_kong_jobs_run_the_checks(self) -> None:
+        block = job_block("kong-config")
+        self.assertRegex(block, r"(?m)^    runs-on: ubuntu-24\.04-arm$")
+        self.assertIn('python -m unittest discover -s tests/kong -p "test_*.py"', block)
+        self.assertIn("bash tests/kong/check_kong.sh config", block)
+        self.assertIn("bash tests/kong/check_kong.sh http", job_block("kong-integration"))
 
     def test_valkey_image_is_digest_pinned_and_matches_compose(self) -> None:
         pattern = r"image: (valkey/valkey:[\w.-]+@sha256:[0-9a-f]{64})"

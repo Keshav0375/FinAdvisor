@@ -11,7 +11,8 @@ base. See [docs/repo-layout.md](docs/repo-layout.md) for what stays and why.
 ## What runs today
 
 ```
-docker compose up -d --wait     postgres (pgvector, PostgreSQL 17), kafka, valkey, migrate (one-shot), api
+docker compose up -d --wait     postgres (pgvector, PostgreSQL 17), kafka, valkey, kong, migrate (one-shot), api
+  kong POST /llm/*              model egress to OpenAI; the only holder of the OpenAI key (needs `apikey`)
   api  GET /healthz             liveness, no dependencies
   api  GET /readyz              readiness: database reachable (cached, bounded by a timeout)
 ```
@@ -22,24 +23,28 @@ docker compose up -d --wait     postgres (pgvector, PostgreSQL 17), kafka, valke
 | Database | PostgreSQL 17 + pgvector, Alembic migrations |
 | Events | Kafka (compose service, used by later epics) |
 | Cache | Valkey 8 (answer cache) |
-| LLM access | Anthropic SDK client built at startup (agent code arrives in E1+) |
+| LLM access | Model calls go through Kong `/llm/*` (the gateway code in the API is E2-T6) |
 | Observability | structlog, Langfuse Cloud tracing (off unless `LANGFUSE_ENABLED=true`) |
-| CI | GitHub Actions: lint, types, unit, integration, compose, pip-audit, gitleaks, trivy |
+| CI | GitHub Actions: lint, types, unit, integration, compose, kong, pip-audit, gitleaks, trivy |
 
 ## Quick start
 
 Prerequisites: Python 3.12, Poetry 2.1, Docker Desktop running.
 
 ```bash
-cp .env.example .env            # fill ANTHROPIC_API_KEY, DB_* and FA_*_PASSWORD (demo values are fine locally)
-docker compose up -d --wait     # postgres, kafka, valkey, migrate, api
+cp .env.example .env            # fill OPENAI_API_KEY, KONG_LLM_API_KEY, DB_* and FA_*_PASSWORD
+docker compose up -d --wait     # postgres, kafka, valkey, kong, migrate, api
 curl localhost:8000/healthz     # 200
 curl localhost:8000/readyz      # 200 once the database answers
 docker compose down -v
 ```
 
+Demo values are fine locally (use `[A-Za-z0-9._-]` in the two keys); `kong` exits if one is left
+`REPLACE_ME`.
+
 Host ports bind to `127.0.0.1` and come from `POSTGRES_HOST_PORT`, `KAFKA_HOST_PORT`,
-`VALKEY_HOST_PORT` and `API_HOST_PORT` (defaults 5432, 9092, 6379, 8000; see `.env.example`), so a
+`VALKEY_HOST_PORT`, `API_HOST_PORT` and `KONG_LLM_HOST_PORT` (defaults 5432, 9092, 6379, 8000, 8100;
+see `.env.example`), so a
 busy port or a second project (`docker compose -p other up`) needs only different values.
 `up --wait` waits
 `COMPOSE_WAIT_TIMEOUT_S` seconds (default 300).

@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     home_cell: str = _env("HOME_CELL", default=DEFAULT_HOME_CELL, pattern=rf"^{CELL_ID_PATTERN}$")
 
     # LLM (model ids are checked against LIFECYCLE_TABLE above by src/model_lifecycle.py)
-    anthropic_api_key: SecretStr = _env("ANTHROPIC_API_KEY")
+    anthropic_api_key: SecretStr | None = _env("ANTHROPIC_API_KEY", default=None)
     anthropic_base_url: str = _env("ANTHROPIC_BASE_URL", default="https://api.anthropic.com")
     llm_model_answer: str = _env("LLM_MODEL_ANSWER", default="claude-sonnet-5-5")
     llm_model_aux: str = _env("LLM_MODEL_AUX", default="claude-haiku-5-5")

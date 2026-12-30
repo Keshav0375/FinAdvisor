@@ -7,8 +7,6 @@ from fastapi import FastAPI
 
 from src.main import lifespan
 
-CUSTOM_BASE_URL = "https://egress.test.invalid"
-
 
 async def _enter_lifespan() -> FastAPI:
     app = FastAPI()
@@ -23,27 +21,13 @@ async def _enter_lifespan() -> FastAPI:
 
 
 @pytest.mark.asyncio
-async def test_lifespan_client_uses_configured_base_url_and_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", CUSTOM_BASE_URL)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "lifespan-test-key")
+async def test_starts_without_anthropic_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
 
     app = await _enter_lifespan()
 
-    client = app.state.llm_client
-    assert str(client.base_url).rstrip("/") == CUSTOM_BASE_URL
-    assert client.api_key == "lifespan-test-key"
-
-
-@pytest.mark.asyncio
-async def test_lifespan_client_defaults_to_direct_anthropic(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    app = await _enter_lifespan()
-
-    assert str(app.state.llm_client.base_url).rstrip("/") == "https://api.anthropic.com"
+    assert app.state.settings.anthropic_api_key is None
+    assert not hasattr(app.state, "llm_client")
 
 
 @pytest.mark.asyncio

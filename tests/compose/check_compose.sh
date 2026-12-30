@@ -43,6 +43,7 @@ sed -e "s/^DB_USER=.*/DB_USER=${CHECK_DB_USER}/" \
     -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=39092/' \
     -e 's/^API_HOST_PORT=.*/API_HOST_PORT=38000/' \
     -e 's/^VALKEY_HOST_PORT=.*/VALKEY_HOST_PORT=36379/' \
+    -e 's/^KONG_LLM_HOST_PORT=.*/KONG_LLM_HOST_PORT=38100/' \
     .env.example > "$ENV_FILE"
 
 # AC3: DB_PASSWORD unset fails with the message, no secret default.
@@ -58,8 +59,9 @@ images="$(compose config | grep -E 'image:')"
 echo "$images" | grep -q 'pgvector/pgvector:0.8.5-pg17' || fail "pgvector pin missing"
 echo "$images" | grep -q 'apache/kafka:4.4.0' || fail "kafka pin missing"
 echo "$images" | grep -qF 'valkey/valkey:8.1.13-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1' || fail "valkey pin missing"
-if echo "$images" | grep -Eqi 'redis|langfuse|litellm|kong'; then fail "removed image present: $images"; fi
-echo "ok: images pinned, no redis/langfuse/litellm/kong"
+if echo "$images" | grep -Eqi 'redis|langfuse|litellm'; then fail "removed image present: $images"; fi
+grep -q '^FROM kong:3.9.5@sha256:' kong/Dockerfile || fail "kong pin missing"
+echo "ok: images pinned, no redis/langfuse/litellm"
 
 # Host ports bind to 127.0.0.1 only. A port without a host IP has no host_ip key at all.
 compose config --format json | python3 -c '
@@ -75,6 +77,20 @@ if bad:
 ' || fail "host ports not bound to 127.0.0.1"
 echo "ok: host ports bound to 127.0.0.1"
 
+# Only kong holds the OpenAI key. Fails too when kong does not have it, so it cannot pass unlooked.
+openai_only_kong() { python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+holders = sorted(n for n, s in services.items() if "OPENAI_API_KEY" in (s.get("environment") or {}))
+if holders != ["kong"]:
+    sys.exit("OPENAI_API_KEY in: %s (want only kong)" % (", ".join(holders) or "no service"))
+'; }
+compose config --format json | openai_only_kong || fail "OpenAI key not held by kong alone"
+printf 'services:\n  api:\n    environment:\n      OPENAI_API_KEY: leak\n' > "$WORK/leak.yml"
+leaked="$(compose -f docker-compose.yml -f "$WORK/leak.yml" config --format json)" || fail "leak self-test: compose config failed"
+if printf '%s' "$leaked" | openai_only_kong 2>/dev/null; then fail "leak self-test: a key in api passed"; fi
+echo "ok: OpenAI key only in kong"
+
 [ "$RUNTIME" = "1" ] || { echo "skipped runtime checks (RUNTIME=0)"; exit 0; }
 
 # Reads `compose ps -a --format json` (one object per line, or one array) on stdin and checks that
@@ -86,7 +102,7 @@ text = sys.stdin.read().strip()
 rows = json.loads(text) if text.startswith("[") else [json.loads(l) for l in text.splitlines() if l]
 by = {r["Service"]: r for r in rows}
 errors = []
-for svc in ("postgres", "kafka", "valkey", "api"):
+for svc in ("postgres", "kafka", "valkey", "kong", "api"):
     r = by.get(svc, {})
     if r.get("State") != "running" or r.get("Health") != "healthy":
         errors.append("%s: State=%s Health=%s" % (svc, r.get("State"), r.get("Health")))
@@ -116,7 +132,7 @@ echo "ok: stray listeners on 5432, 6379, 8000, 9092"
 compose up -d --wait --wait-timeout "$WAIT_TIMEOUT_S" || fail "up --wait failed with stray listeners"
 states="$(compose ps -a --format json)"
 printf '%s\n' "$states" | check_states || fail "service states wrong: $(printf '%s\n' "$states" | check_states 2>&1 || true)"
-echo "ok: postgres, kafka, valkey, api healthy; migrate exited 0 (stack up beside stray listeners)"
+echo "ok: postgres, kafka, valkey, kong, api healthy; migrate exited 0 (stack up beside stray listeners)"
 for pid in "${STRAY_PIDS[@]}"; do kill -0 "$pid" 2>/dev/null || fail "stray listener $pid died"; done
 echo "ok: stray listeners untouched"
 
@@ -132,6 +148,7 @@ sed -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=45432/' \
     -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=49092/' \
     -e 's/^API_HOST_PORT=.*/API_HOST_PORT=48000/' \
     -e 's/^VALKEY_HOST_PORT=.*/VALKEY_HOST_PORT=46379/' \
+    -e 's/^KONG_LLM_HOST_PORT=.*/KONG_LLM_HOST_PORT=48100/' \
     "$ENV_FILE" > "$WORK/other.env"
 docker compose -p "${PROJECT}-other" --env-file "$WORK/other.env" up -d --wait \
   --wait-timeout "$WAIT_TIMEOUT_S" || fail "second project failed to start"
