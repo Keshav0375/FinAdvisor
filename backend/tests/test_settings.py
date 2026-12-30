@@ -90,7 +90,14 @@ class TestRequiredKeys:
         assert build().db_password.get_secret_value() == "x"
 
     @pytest.mark.parametrize(
-        "key", ["DB_POOL_SIZE", "DB_STATEMENT_TIMEOUT_MS", "ANSWER_MAX_COMPLETION_TOKENS"]
+        "key",
+        [
+            "DB_POOL_SIZE",
+            "DB_STATEMENT_TIMEOUT_MS",
+            "ANSWER_MAX_COMPLETION_TOKENS",
+            "SSE_PING_S",
+            "TURN_DEADLINE_S",
+        ],
     )
     def test_non_positive_int_rejected(self, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
         monkeypatch.setenv(key, "0")
@@ -321,9 +328,27 @@ def test_rerank_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     example = _env_example()
     keys = ("RERANK_MODEL", "RERANK_TIMEOUT_MS", "RERANK_CANDIDATES")
     assert [example[key] for key in keys] == ["gpt-6-luna", "1500", "15"]
-    monkeypatch.setenv("RERANK_CANDIDATES", "0")
+    monkeypatch.setenv("RERANK_CANDIDATES", "5")
     with pytest.raises(ValidationError, match="RERANK_CANDIDATES"):
         build()
+
+
+def test_chat_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = build()
+    assert (settings.sse_ping_s, settings.turn_deadline_s, settings.similarity_floor) == (
+        15,
+        60,
+        None,
+    )
+    example = _env_example()
+    assert (example.get("SSE_PING_S"), example.get("TURN_DEADLINE_S")) == ("15", "60")
+    assert "SIMILARITY_FLOOR" not in example
+    monkeypatch.setenv("SIMILARITY_FLOOR", "0.4")
+    assert build().similarity_floor == 0.4
+    for bad in ("-1.5", "1.5", ""):
+        monkeypatch.setenv("SIMILARITY_FLOOR", bad)
+        with pytest.raises(ValidationError, match="SIMILARITY_FLOOR"):
+            build()
 
 
 def test_rerank_model_must_equal_aux_model(monkeypatch: pytest.MonkeyPatch) -> None:

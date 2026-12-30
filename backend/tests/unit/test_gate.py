@@ -78,7 +78,22 @@ def test_boundaries(scores: list[float], answer: bool) -> None:
 def test_degraded_and_empty() -> None:
     assert refused(gate([], CONFIG))
     decision = gate(passages([None] * 7), CONFIG)
-    assert decision == GateDecision(answer=True, reason="DEGRADED", score=None, gap=None)
+    assert decision == GateDecision(answer=False, reason="retrieval_only", score=None, gap=None)
+
+
+def test_retrieval_only_branch() -> None:
+    unscored = passages([None] * 3)
+    only = GateDecision(answer=False, reason="retrieval_only", score=None, gap=None)
+    low = GateDecision(answer=False, reason="LOW_CONFIDENCE", score=None, gap=None)
+    degraded = GateDecision(answer=True, reason="DEGRADED", score=None, gap=None)
+    assert gate(unscored, CONFIG, similarity=0.9, floor=None) == only
+    assert gate(unscored, CONFIG, similarity=None, floor=0.5) == only
+    assert gate(unscored, CONFIG, similarity=0.4, floor=0.5) == low
+    assert gate(unscored, CONFIG, similarity=0.5, floor=0.5) == degraded
+    assert gate(unscored, CONFIG, similarity=0.6, floor=0.5) == degraded
+    assert gate(unscored, CONFIG, similarity=float("nan"), floor=0.5) == low
+    assert gate(passages([0.9, None]), CONFIG, similarity=0.9, floor=0.5) == low
+    assert gate([], CONFIG, similarity=0.9, floor=0.5) == low
 
 
 @pytest.mark.parametrize(

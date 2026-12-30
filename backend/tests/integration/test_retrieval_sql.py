@@ -117,6 +117,21 @@ async def test_as_of_hard_filter(world: World, conn: asyncpg.Connection) -> None
         embedder = FakeEmbedder()
         old = await _retrieve(session, world.a, embedder=embedder)
         new = await _retrieve(session, world.a, as_of=IN_2021)
+        assert old.embed_gen == 2
+        assert old.top_similarity == pytest.approx(1.0)
+        meta = await retriever.source_meta(session, old.passages, IN_2020)
+        document = await conn.fetchrow(
+            "SELECT title, licence_class FROM documents WHERE tenant_id = $1 AND id = $2",
+            world.a["tenant"],
+            world.a["document"],
+        )
+        source = meta[(first, world.a["version"])]
+        assert (source.title, source.licence_class) == (
+            document["title"],
+            document["licence_class"],
+        )
+        assert source.doc_version == world.a["version"]
+        assert await retriever.source_meta(session, [], IN_2020) == {}
     assert embedder.calls == [["custody"]]
     assert _ids(old) == {first} and _ids(new) == {second}
     assert not old.degraded and not old.passages[0].retrieval_degraded
@@ -225,7 +240,12 @@ async def test_degrades_to_fts_only(
         assert not healthy.degraded
         await _assert_untouched(session, world.a)
 
-        down = await _retrieve(session, world.a, embedder=FakeEmbedder(fail=True))
+        monkeypatch.setattr(retriever, "log", structlog.get_logger())
+        with capture_logs() as logs:
+            down = await _retrieve(session, world.a, embedder=FakeEmbedder(fail=True))
+        errors = [e.get("error") for e in logs if e.get("reason") == "embed_unavailable"]
+        assert errors == ["down"]
+        assert down.top_similarity is None
         assert down.degraded and down.passages[0].retrieval_degraded
         assert _ids(down) == {found} and down.passages[0].rrf == pytest.approx(1 / 61)
 
@@ -235,6 +255,7 @@ async def test_degrades_to_fts_only(
         monkeypatch.setattr(retriever, "_DENSE", slow)
         late = await _retrieve(session, world.a, RETRIEVAL_TIMEOUT_MS="300")
         assert late.degraded and late.passages[0].retrieval_degraded
+        assert late.top_similarity is None
         assert _ids(late) == {found} and late.passages[0].rrf == pytest.approx(1 / 61)
         await _assert_untouched(session, world.a)
 
