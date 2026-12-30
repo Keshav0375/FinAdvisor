@@ -159,3 +159,86 @@ def test_s_k1_has_every_row() -> None:
         assert bad != text
         with pytest.raises(AssertionError):
             _check_s_k1(bad)
+
+
+UNMEASURED = "UNVERIFIED (stub, no OpenAI key)"
+# note -> (decision, threshold rows in order)
+NOTES = {
+    "S-L1": (
+        "ADR-057",
+        [
+            "terra first content delta",
+            "first sentence after first delta",
+            "terra output rate",
+            "terra full answer",
+            "rate tier",
+            "strict-schema streaming",
+        ],
+    ),
+    "S-E1": (
+        "ADR-056",
+        [
+            "embedding query",
+            "rerank 15 latency",
+            "rerank 30 latency",
+            "rerank 15 failures",
+            "rerank 30 failures",
+        ],
+    ),
+}
+_ROW = re.compile(
+    r"^Threshold: .+\n\nResult: (.+)\n\n"
+    r"Verdict: (PASS|FAIL)(?: \(.+\))?\n\n"
+    r"Fallback: (.+)$",
+    flags=re.MULTILINE,
+)
+
+
+def _check_note(text: str, spike: str) -> None:
+    adr, names = NOTES[spike]
+    parts = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
+    sections = dict(zip(parts[1::2], parts[2::2], strict=True))
+    assert [h.removeprefix("Row: ") for h in sections if h.startswith("Row: ")] == names
+    assert "Fallback" in sections
+    addendum = rf"^Addendum {spike} \(\d{{4}}-\d{{2}}-\d{{2}}\): for {adr}, .+$"
+    assert re.search(addendum, text, flags=re.MULTILINE), "no addendum"
+    stub = UNMEASURED in text
+    if stub:
+        assert "Verdict: PASS" not in text
+        assert set(re.findall(r"^Result: (.+)$", text, flags=re.MULTILINE)) == {UNMEASURED}
+    for name in names:
+        found = _ROW.search(sections[f"Row: {name}"])
+        assert found, f"incomplete row: {name}"
+        result, verdict, fallback = found.groups()
+        if not stub:
+            assert re.search(r"\d", result) and "UNVERIFIED" not in result, name
+            assert fallback.startswith("none needed") == (verdict == "PASS"), name
+    if spike == "S-L1":
+        for label in (
+            "terra requests per minute",
+            "luna requests per minute",
+            "luna full-answer estimate",
+        ):
+            record = rf"^### {label}\n\nResult: .+$"
+            assert re.search(record, text, flags=re.MULTILINE), f"missing record: {label}"
+    else:
+        for name in ("embedding query", "rerank 15 latency", "rerank 30 latency"):
+            section = sections[f"Row: {name}"]
+            assert "p50" in section and "p95" in section, f"no p50 and p95: {name}"
+
+
+def test_s_l1_s_e1_notes() -> None:
+    texts = {s: (SPIKES_DIR / f"{s}.md").read_text(encoding="utf-8") for s in NOTES}
+    for spike, text in texts.items():
+        _check_note(text, spike)
+    limit = re.findall(
+        r"^KONG_LLM_RATE_LIMIT_PER_MINUTE: (TBD|\d+)$", texts["S-L1"], flags=re.MULTILINE
+    )
+    assert len(limit) == 1 and (limit[0] == "TBD" or int(limit[0]) >= 600)
+
+    # The check must be able to fail.
+    if UNMEASURED in texts["S-L1"]:
+        bad = texts["S-L1"].replace("Verdict: FAIL (not measured)", "Verdict: PASS", 1)
+        assert bad != texts["S-L1"]
+        with pytest.raises(AssertionError):
+            _check_note(bad, "S-L1")
