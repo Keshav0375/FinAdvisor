@@ -1,0 +1,49 @@
+# Spike S-K1: two ways to carry the chat routes without the llm/v1/chat re-encoding.
+_format_version: "3.0"
+services:
+  # (a) D4: a plain service; request-transformer adds the key. run.sh renders the placeholder
+  # inside the container at start.
+  - name: d4-chat
+    url: http://openai-stub:8080/v1/chat/completions
+    retries: 0
+    read_timeout: 65000
+    write_timeout: 65000
+    routes:
+      - name: d4-chat
+        paths: ["/llm/d4"]
+        methods: ["POST"]
+        response_buffering: false
+        plugins:
+          - name: request-transformer
+            config:
+              remove:
+                headers: ["Authorization"]
+              add:
+                headers: ["Authorization:__S_K1_AUTH_HEADER__"]
+          - name: s-k1-hello
+  # (b) ai-proxy that forwards the body as it is, with the key from the vault.
+  - name: preserve-chat
+    url: http://localhost:32000   # nothing listens here; ai-proxy sets the target
+    retries: 0
+    read_timeout: 65000
+    write_timeout: 65000
+    routes:
+      - name: preserve-chat
+        paths: ["/llm/preserve-chat"]
+        methods: ["POST"]
+        response_buffering: false
+        plugins:
+          - name: ai-proxy
+            config:
+              route_type: preserve
+              max_request_body_size: 1048576
+              auth:
+                header_name: Authorization
+                header_value: "{vault://env/s-k1-auth-header}"
+              model:
+                provider: openai
+                name: gpt-6.1-terra
+                options:
+                  upstream_path: /v1/chat/completions
+                  upstream_url: http://openai-stub:8080/v1/chat/completions
+          - name: s-k1-hello
