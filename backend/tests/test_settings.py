@@ -145,46 +145,6 @@ class TestModels:
             assert settings_env[key] not in str(exc.value)
 
 
-class TestVoyageBaseUrl:
-    @pytest.mark.parametrize(
-        "url",
-        [
-            "https://api.voyageai.com",
-            "https://egress.example.com/proxy",
-            "http://localhost",
-            "http://localhost:8080",
-            "http://127.0.0.1:9000",
-            "http://[::1]:9000",
-        ],
-    )
-    def test_accepted(self, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
-        monkeypatch.setenv("VOYAGE_BASE_URL", url)
-        assert build().voyage_base_url == url
-
-    @pytest.mark.parametrize(
-        "url",
-        [
-            "http://example.com",
-            "http://api.voyageai.com",
-            "http://localhost.evil.com",
-            "ftp://localhost",
-            "api.voyageai.com",
-            "https://",
-            "https://user:s3cret-pw@api.voyageai.com",
-            "https://user@api.voyageai.com",
-            "http://user:s3cret-pw@localhost",
-        ],
-    )
-    def test_rejected_names_var_and_hides_value(
-        self, monkeypatch: pytest.MonkeyPatch, url: str
-    ) -> None:
-        monkeypatch.setenv("VOYAGE_BASE_URL", url)
-        with pytest.raises(ValidationError) as exc:
-            build()
-        assert "VOYAGE_BASE_URL" in str(exc.value)
-        assert "s3cret-pw" not in str(exc.value)
-
-
 def _env_example() -> dict[str, str]:
     lines = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8").splitlines()
     return dict(line.split("=", 1) for line in lines if "=" in line and line[0] != "#")
@@ -309,7 +269,7 @@ class TestBootFailure:
                 assert value not in result.stderr
 
 
-def test_voyage_key_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_env_example_keys_are_read() -> None:
     """Every .env.example key is read by config.py or is a compose host port (E0-T16 rule)."""
     example = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8")
     keys = [
@@ -319,38 +279,41 @@ def test_voyage_key_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     unread = [key for key in keys if key not in read and key not in KONG_ONLY_KEYS]
     assert [key for key in unread if not key.endswith("_HOST_PORT")] == []
     assert set(keys) >= KONG_ONLY_KEYS
-    assert {"VOYAGE_API_KEY", "EMBED_MODEL", "EMBED_DIM", "PERSIST_BUCKET"} <= set(keys)
-
-    assert build().voyage_api_key is None  # optional: boot needs no Voyage key
-    monkeypatch.setenv("VOYAGE_API_KEY", "unit-voyage-key")
-    settings = build()
-    assert settings.voyage_api_key is not None
-    assert settings.voyage_api_key.get_secret_value() == "unit-voyage-key"
-    assert "unit-voyage-key" not in repr(settings)
+    assert {"EMBED_MODEL", "EMBED_DIM", "PERSIST_BUCKET"} <= set(keys)
 
 
 @pytest.mark.parametrize("value", ["REPLACE_ME", " changeme ", "", "  "])
 def test_unfilled_optional_keys_read_as_unset(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    monkeypatch.setenv("VOYAGE_API_KEY", value)
     monkeypatch.setenv("PERSIST_BUCKET", value)
+    assert build().persist_bucket is None
+
+
+def test_rerank_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = build()
-    assert settings.voyage_api_key is None and settings.persist_bucket is None
-
-
-@pytest.mark.parametrize("value", ["key\nsecond-line", "kéy-value"])
-def test_bad_voyage_key_rejected(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    monkeypatch.setenv("VOYAGE_API_KEY", value)
-    with pytest.raises(ValidationError) as exc:
+    assert (
+        settings.rerank_model,
+        settings.rerank_timeout_ms,
+        settings.rerank_candidates,
+        settings.rerank_top_n,
+    ) == ("gpt-6-luna", 1500, 15, 6)
+    example = _env_example()
+    keys = ("RERANK_MODEL", "RERANK_TIMEOUT_MS", "RERANK_CANDIDATES")
+    assert [example[key] for key in keys] == ["gpt-6-luna", "1500", "15"]
+    monkeypatch.setenv("RERANK_CANDIDATES", "0")
+    with pytest.raises(ValidationError, match="RERANK_CANDIDATES"):
         build()
-    assert "VOYAGE_API_KEY" in str(exc.value)
-    assert "second-line" not in str(exc.value) and "kéy" not in str(exc.value)
 
 
-def test_voyage_base_url_must_be_https(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VOYAGE_BASE_URL", "http://voyage.example.com/v1")
-    with pytest.raises(ValidationError) as exc:
-        build()
-    assert "VOYAGE_BASE_URL" in str(exc.value)
+def test_rerank_model_must_equal_aux_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    for only in ("RERANK_MODEL", "AUX_MODEL"):
+        with monkeypatch.context() as env:
+            env.setenv(only, "other-model")
+            with pytest.raises(ValidationError) as exc:
+                build()
+        assert "RERANK_MODEL" in str(exc.value) and "AUX_MODEL" in str(exc.value), only
+    monkeypatch.setenv("RERANK_MODEL", "other-model")
+    monkeypatch.setenv("AUX_MODEL", "other-model")
+    assert build().rerank_model == "other-model"
 
 
 def test_valkey_url(monkeypatch: pytest.MonkeyPatch) -> None:
