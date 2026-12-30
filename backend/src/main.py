@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from src.auth.principal import build_auth
+from src.cache.valkey import build_valkey
 from src.cells import load_directory
 from src.config import Settings
 from src.db.rls import UnsafeRoleError, assert_role_safe
@@ -76,6 +77,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     log.info("llm_client_initialized", base_url=settings.anthropic_base_url)
 
+    app.state.valkey = build_valkey(settings)
+
     app.state.tracer = init_tracing(settings)
 
     log.info("app_startup_complete")
@@ -83,6 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     if app.state.tracer is not None:
         app.state.tracer.shutdown()
+    await app.state.valkey.aclose()
     log.info("app_shutdown")
 
 

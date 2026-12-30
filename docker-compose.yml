@@ -1,4 +1,4 @@
-# Local stack: postgres, kafka, migrate (one-shot), api. `docker compose up -d --wait`
+# Local stack: postgres, kafka, valkey, migrate (one-shot), api. `docker compose up -d --wait`
 # brings it up healthy. Host ports bind to 127.0.0.1 and are overridable (see .env.example), so
 # two projects (`-p`) run side by side. Required secrets have no default (G-25).
 
@@ -7,6 +7,7 @@ x-backend-env: &backend-env
   DB_HOST: postgres
   DB_PORT: "5432"
   PORT: "8000"
+  VALKEY_URL: redis://valkey:6379/0
   # Required, no default.
   DB_NAME: ${DB_NAME:?set DB_NAME in .env}
   DB_POOL_SIZE: ${DB_POOL_SIZE:?set DB_POOL_SIZE in .env}
@@ -117,6 +118,18 @@ services:
       retries: 10
       start_period: 20s
 
+  # Cache only, so no volume: every key has a TTL and nothing is saved (arch 04 4.13).
+  valkey:
+    image: valkey/valkey:8.1.13-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
+    command: ["valkey-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${VALKEY_HOST_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   # One-shot: alembic upgrade head on the runtime image (ENTRYPOINT python -m src.entrypoint).
   migrate:
     build: ./backend
@@ -147,6 +160,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      valkey:
+        condition: service_started
     healthcheck:
       test:
         - CMD

@@ -26,6 +26,8 @@ httpx = "0.28.1"
 boto3 = "1.45.8"
 # SQLAlchemy asyncio needs it; declared so Poetry also installs it on Apple Silicon (arm64).
 greenlet = "3.5.0"
+# Client of the answer cache (Valkey); exact pin.
+valkey = "6.2.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0.0"

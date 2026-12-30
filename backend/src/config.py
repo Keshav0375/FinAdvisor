@@ -54,7 +54,7 @@ def _env(name: str, **kwargs: Any) -> Any:
 
 
 class Settings(BaseSettings):
-    """The one typed config. No secret has a default; a missing required key fails boot."""
+    """The one typed config. No credential has a default; a missing required key fails boot."""
 
     # hide_input_in_errors keeps env values (secrets included) out of ValidationError text.
     model_config = SettingsConfigDict(
@@ -172,6 +172,8 @@ class Settings(BaseSettings):
     readiness_cache_ttl_s: float = _env("READINESS_CACHE_TTL_S", default=5.0, gt=0)
     # Seconds a cached answer can be served (arch 12.6).
     answer_cache_ttl_s: int = _env("ANSWER_CACHE_TTL_S", default=86400, gt=0)
+    # Valkey (arch 04 4.13). In prod the URL holds a user and password.
+    valkey_url: SecretStr = _env("VALKEY_URL", default=SecretStr("redis://localhost:6379/0"))
 
     # PII
     pii_mode: str = _env("PII_MODE", default="regex")
@@ -250,6 +252,19 @@ class Settings(BaseSettings):
             raise ValueError("must not contain credentials (userinfo)")
         if parts.scheme == "http" and host not in LOCAL_HTTP_HOSTS:
             raise ValueError("must use https (http is allowed only for localhost)")
+        return value
+
+    @field_validator("valkey_url", mode="after")
+    @classmethod
+    def _valkey_url_safe(cls, value: SecretStr) -> SecretStr:
+        try:
+            parts = urlsplit(value.get_secret_value())
+            _ = parts.port  # its error quotes part of a password with an unencoded "/", "?" or "#"
+            host = parts.hostname
+        except ValueError:
+            raise ValueError("is not a valid URL") from None
+        if parts.scheme not in ("redis", "rediss") or not host:
+            raise ValueError("must be a redis:// or rediss:// URL")
         return value
 
     @model_validator(mode="after")
