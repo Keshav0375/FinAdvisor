@@ -705,6 +705,8 @@ def fallback_lines(route, key_storage):
     stream, used, _ = logged_stream(route)
     _, used_split, _ = logged_stream(route, SPLITS[1][1])
     plain = send(route, plain_body())
+    large_data, _ = sized(answer_body(), lambda b, t: b["messages"][1].update(content=t), LARGE)
+    large = send(route, large_data)
     sent = stream.rec["sent"] if stream.rec else []
     usage = usage_events(stream)
     keyed = all(dig(r.rec, "headers", "authorization") == AUTH for r in (stream, plain))
@@ -715,6 +717,10 @@ def fallback_lines(route, key_storage):
             yes(plain.got_raw == json.dumps(plain_body()).encode())),
         "SSE first_to_last=%.2fs needed>=%.2fs unbuffered: %s" % (
             spread(stream), NEED_S, yes(spread(stream) >= NEED_S)),
+        "streamed %d byte body: status=%s data_lines=%d SSE first_to_last=%.2fs unbuffered: %s; "
+        "raw body bytes equal at the stub: %s" % (
+            LARGE, large.status, len(large.events), spread(large), yes(spread(large) >= NEED_S),
+            yes(large.got_raw == large_data)),
         "data payloads equal the stub's: %s (%d of %d); usage chunk back once: %s" % (
             yes(bool(sent) and stream.payloads == sent), len(stream.payloads), len(sent),
             yes(len(usage) == 1 and dig(usage[0], "choices") == [])),

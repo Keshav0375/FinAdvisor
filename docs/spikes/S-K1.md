@@ -13,7 +13,7 @@ what OpenAI does. No OpenAI key was used.
 | question | command or check | result | fallback |
 |---|---|---|---|
 | `ai-proxy` chat SSE is not buffered | time from the first to the last `data:` line at the caller, stub events 500 ms apart | PASS: 1.51 s (needed 1.20 s) with `response_buffering: false`; 0.00 s with the default setting, so the setting is required | plain Kong service + request-transformer that adds the key (D4) |
-| `response_format` passes through | 8 equal requests: the stub's parsed body against the sent body, values and key order; control request with `top_k` | FAIL: the values are equal, the key order is not: 0 of 8 requests reached the stub with `response_format` in the sent order, and `sufficient` was the first schema property in 5 of 8, so the order differs between equal requests; `top_k` was removed before the stub | plain Kong service + request-transformer that adds the key (D4) |
+| `response_format` passes through | 8 equal requests: the stub's parsed body against the sent body, values and key order; control request with `top_k` | FAIL: the values are equal, the key order is not: 0 of 8 requests reached the stub with `response_format` in the sent order, and `sufficient` was the first schema property in 4 of 8, so the order differs between equal requests; `top_k` was removed before the stub | plain Kong service + request-transformer that adds the key (D4) |
 | `reasoning_effort` passes through | two requests, `none` and `low` | PASS: the stub got `none` and `low` | plain Kong service + request-transformer that adds the key (D4) |
 | `stream_options` passes through, and the `usage` chunk comes back | stub body; the caller's `data:` payloads against the stub's, with the usage line whole and split in two writes | PASS: `include_usage` true at the stub; 6 of 6 payloads equal both times, `usage` chunk once, `[DONE]` last; no blank line after `data: [DONE]` | plain Kong service + request-transformer that adds the key (D4); if the field is still missing, price the call at its upper bound (D4) |
 | `store: false` passes through | the stub's parsed body | PASS: the stub got `store` false | plain Kong service + request-transformer that adds the key (D4) |
@@ -36,7 +36,9 @@ and the vault key.
 | point | (a) D4 route | (b) `preserve` chat route |
 |---|---|---|
 | raw body bytes at the stub, streamed and non-streamed | equal | equal |
-| SSE, first to last `data:` line (needed 1.20 s) | 1.52 s | 1.52 s |
+| request body settings at this start | 1 MB body buffer (`KONG_NGINX_HTTP_CLIENT_BODY_BUFFER_SIZE=1m`) | the same buffer and `max_request_body_size` 1048576 on `ai-proxy` |
+| SSE, first to last `data:` line (needed 1.20 s), small body | 1.50 s | 1.53 s |
+| SSE, first to last `data:` line, 1500000 byte body (status 200, 6 `data:` lines, bytes equal) | 1.51 s | 0.00 s: the stream is held back |
 | `data:` payloads and `usage` chunk | 6 of 6 equal, chunk once | 6 of 6 equal, chunk once |
 | `s-k1-hello` usage lines per stream, line whole / cut by the stub | 1 / 1 | 1 / 1 |
 | six `x-ratelimit-*` headers, streamed and non-streamed | 6 of 6 | 6 of 6 |
@@ -47,13 +49,16 @@ and the vault key.
 | `model` `gpt-6-luna` | 200, passed on | 400 `cannot use own model - must be: gpt-6.1-terra` |
 | `model` `gpt-6-luna`, 1500000 bytes | 200, passed on | 200, passed on |
 
+The usage lines 1 / 1 hold for an upstream that does not compress: with a gzip stub, seen in review and
+not printed by `run.sh`, (b) logged none for any caller and (a) none for a caller that asks for gzip.
+
 ## ADR-054 addendum
 
 Addendum S-K1 (2026-12-30): 13 of 14 checks PASS and 1 is FAIL, against a stub upstream. Failed and changed items:
 
-- FAIL `response_format` passes through: the `llm/v1/chat` route does not keep the key order (0 of 8 equal requests as sent; `sufficient` first in 5 of 8), and arch 12.4 needs `sufficient` first. Fallback: plain Kong service + request-transformer that adds the key (D4). Re-plan the chat routes.
-- Chat fallbacks: the D4 route and `ai-proxy` `route_type: preserve` both kept the body bytes, the unbuffered stream, the `usage` chunk, the six `x-ratelimit-*` headers and `cache_write_tokens`. D4 passes any `model` on and holds the key in clear text inside the Kong container; `preserve` keeps the vault reference and refuses another `model` only in a small body. D4 stays the recorded fallback; the re-plan chooses.
-- Body limit on chat: with no setting the edge depends on client timing (10241 and 10800 bytes pass or get 400 by how they are written), and the error is 400 `request body doesn't contain valid prompts`, not a size error. With 1048576 and a 1 MB buffer the cap is not 1 MB: 1310000 bytes pass and 1330000 get the 400. The limit does not act on a body held in the buffer (reason read in the 3.9.5 source, `pdk/request.lua:719-738`: only a body nginx wrote to a file is checked).
+- FAIL `response_format` passes through: the `llm/v1/chat` route does not keep the key order (0 of 8 equal requests as sent; `sufficient` first in 4 of 8), and arch 12.4 needs `sufficient` first. Fallback: plain Kong service + request-transformer that adds the key (D4). Re-plan the chat routes.
+- Chat fallbacks: the D4 route and `ai-proxy` `route_type: preserve` both kept the body bytes, the `usage` chunk, the six `x-ratelimit-*` headers and `cache_write_tokens`. The unbuffered stream is not equal: with a 1 MB body buffer on both and `max_request_body_size` 1048576 on `preserve`, `preserve` streams only for a body Kong can read, D4 at every measured size (1500000 bytes: D4 1.51 s, `preserve` 0.00 s, status 200 and no error on both). The reason, read in the 3.9.5 source: an unreadable body is an empty table (`llm/plugin/ctx.lua:166-170`), so Kong sees no `stream` and buffers the reply (`llm/plugin/shared-filters/normalize-request.lua:133-149`). Seen in review and not printed by `run.sh`: with both settings 1310000 bytes streamed and 1330000 did not; with neither, 12000 bytes did not. Neither route enforces a body size: 1500000 bytes reach the upstream on both, status 200. D4 passes any `model` on and holds the key in clear text inside the Kong container; `preserve` keeps the vault reference and refuses another `model` only in a small body. D4 stays the recorded fallback; the re-plan chooses.
+- Body limit on chat: with no setting the edge depends on client timing (10241 and 10800 bytes pass or get 400 by how they are written), and the error is 400 `request body doesn't contain valid prompts`, not a size error. With 1048576 and a 1 MB buffer the cap is not 1 MB: 1310000 bytes pass and 1330000 get the 400. The limit does not act on a body held in the buffer (reason read in the 3.9.5 source, `pdk/request.lua:719-738`: only a body nginx wrote to a file is checked). These two sizes had a Content-Length: chunked, 1100000 and 1310000 bytes get the 400 (seen in review, not printed by `run.sh`).
 - Body limit on `preserve`: not enforced. A 1500000 byte embeddings body reached the upstream whole, status 200, and with another `model` it was passed on with Kong's key. `/llm/embeddings` needs its own size cap.
 - Another `model` is refused with 400 on the `llm/v1/chat` route, and on `preserve` only for a body Kong can read. Without `model`, chat adds the configured name and `preserve` forwards the body without one.
 - The `llm/v1/chat` stream ends with `data: [DONE]` and no blank line after it.
