@@ -24,8 +24,8 @@ docker build --target builder -t "$BUILDER_TAG" "$BACKEND_DIR"
 lock_version() {
   awk -v n="$1" '$0=="name = \"" n "\""{f=1;next} f&&/^version = /{gsub(/"/,"",$3);print $3;exit}' "$BACKEND_DIR/poetry.lock"
 }
-expected="$(lock_version fastapi) $(lock_version anthropic) $(lock_version langfuse)"
-actual="$(docker run --rm --entrypoint "" "$RUNTIME_TAG" python -c "import fastapi,anthropic,langfuse,importlib.metadata as m; print(m.version('fastapi'), m.version('anthropic'), m.version('langfuse'))")"
+expected="$(lock_version fastapi) $(lock_version langfuse)"
+actual="$(docker run --rm --entrypoint "" "$RUNTIME_TAG" python -c "import fastapi,langfuse,importlib.metadata as m; print(m.version('fastapi'), m.version('langfuse'))")"
 [ "$actual" = "$expected" ] || fail "versions '$actual' != lock '$expected'"
 echo "ok: versions match lock ($actual)"
 
@@ -125,7 +125,7 @@ docker exec "$PG_CONTAINER" psql -U postgres -c 'CREATE DATABASE finadvisor_chec
 pg_port="$(docker port "$PG_CONTAINER" 5432/tcp | head -n 1 | sed 's/.*://')"
 migrate_env=(-e DB_HOST=host.docker.internal -e "DB_PORT=$pg_port" -e DB_NAME=finadvisor_check
   -e DB_USER=postgres -e DB_PASSWORD=check-pass -e DB_POOL_SIZE=5 -e DB_STATEMENT_TIMEOUT_MS=30000
-  -e ANTHROPIC_API_KEY=check-anthropic-key
+  -e KONG_LLM_API_KEY=check-kong-key
   -e FA_OWNER_PASSWORD=check-owner-pass -e FA_APP_PASSWORD=check-app-pass
   -e FA_WORKER_PASSWORD=check-worker-pass -e FA_EVAL_PASSWORD=check-eval-pass)
 for attempt in 1 2; do

@@ -23,7 +23,7 @@ docker compose up -d --wait     postgres (pgvector, PostgreSQL 17), kafka, valke
 | Database | PostgreSQL 17 + pgvector, Alembic migrations |
 | Events | Kafka (compose service, used by later epics) |
 | Cache | Valkey 8 (answer cache) |
-| LLM access | Model calls go through Kong `/llm/*` (the gateway code in the API is E2-T6) |
+| LLM access | OpenAI models through Kong `/llm/*`; the api side is `backend/src/llm_gateway/` |
 | Observability | structlog, Langfuse Cloud tracing (off unless `LANGFUSE_ENABLED=true`) |
 | CI | GitHub Actions: lint, types, unit, integration, compose, kong, pip-audit, gitleaks, trivy |
 

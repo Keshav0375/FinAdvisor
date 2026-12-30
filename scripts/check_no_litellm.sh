@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when LiteLLM is referenced by a tracked file outside the allowlist, or when the backend
-# dependency files mention it (ADR-005: the backend calls Anthropic directly).
+# dependency files mention it (ADR-005, ADR-054: the backend calls models only through Kong /llm/*).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

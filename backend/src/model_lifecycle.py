@@ -21,7 +21,7 @@ from src.config import LIFECYCLE_TABLE, MODEL_LIFECYCLE_SOURCE_URL, Settings
 
 Reason = Literal["retired", "retiring_soon", "deprecated", "unknown"]
 
-# An upper-case env var name such as LLM_MODEL_JUDGE, found in a cross-field error message.
+# An upper-case env var name such as LANGFUSE_HOST, found in a cross-field error message.
 ENV_NAME = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 
 # Reasons that fail boot, CI and readiness; the others are reported as warnings.
@@ -64,12 +64,12 @@ def _check_one(key: str, model: str, warn_days: int, today: date) -> ModelProble
 
 
 def check_models(settings: Settings, *, today: date) -> list[ModelProblem]:
-    """Problems for every configured model id; the fallback counts even while it is disabled."""
+    """Problems for every configured model id."""
     configured = (
-        ("LLM_MODEL_ANSWER", settings.llm_model_answer),
-        ("LLM_MODEL_AUX", settings.llm_model_aux),
-        ("LLM_MODEL_JUDGE", settings.llm_model_judge),
-        ("LLM_MODEL_FALLBACK", settings.llm_model_fallback),
+        ("ANSWER_MODEL", settings.answer_model),
+        ("DEGRADE_MODEL", settings.degrade_model),
+        ("AUX_MODEL", settings.aux_model),
+        ("OFFLINE_MODEL", settings.offline_model),
     )
     problems = (
         _check_one(key, model, settings.model_retire_warn_days, today) for key, model in configured

@@ -116,7 +116,7 @@ the run link in the table below, then delete the branch. Nothing is merged.
 | mypy | change a return annotation to a wrong type | `backend-static` red at Type check |
 | unit test | add a test that asserts `False` | `backend-unit` red |
 | integration test | add an `integration` test that asserts `False` | `backend-integration` red |
-| retired model id | add `LLM_MODEL_ANSWER: claude-sonnet-4-20250514` to the `backend-static` job `env` | `backend-static` red at the model-id step; green with the default |
+| retired model id | add `ANSWER_MODEL: gpt-not-a-model` to the `backend-static` job `env` | `backend-static` red at the model-id step; green with the default |
 | PG major | change the postgres service image to `pgvector/pgvector:0.8.5-pg18` | `backend-integration` red at `check_pg_major.sh`; green on `-pg17` |
 
 ### Results
@@ -135,7 +135,7 @@ The green run with the defaults is in [PR gate time](#pr-gate-time).
 
 Checked locally with the same commands (fresh Poetry 2.1.2 environment, job env, real containers):
 ruff and mypy report errors on a bad snippet (exit 1); `python -m src.model_lifecycle` exits 0 with
-the default env and 1 with `LLM_MODEL_ANSWER=claude-sonnet-4-20250514`; `check_pg_major.sh` exits 0
+the default env and 1 with a retired model id; `check_pg_major.sh` exits 0
 against `pgvector/pgvector:0.8.5-pg16` and `tests/ci/test_check_pg_major.py` covers 180001 (exit 1)
 and an `-pg18` image (exit 1).
 
