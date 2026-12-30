@@ -4,12 +4,14 @@ A copy of backend/scripts/spikes/s_k1/stub_openai.py plus: gzip when asked, `"fa
 500, and a TLS listener on 8443 when STUB_TLS_CERT is set.
 Env: STUB_PORT (8080), STUB_CHUNK_GAP_S (0.5), STUB_TLS_CERT, STUB_TLS_KEY. GET /__requests returns
 what came in, DELETE /__requests clears it.
+Request headers: X-Stub-Split, X-Stub-Reply `<a>,<b>` (reply text, also the 500 message), X-Stub-Cached.
 """
 
 from __future__ import annotations
 
 import base64
 import gzip
+import http.client
 import json
 import os
 import ssl
@@ -46,6 +48,9 @@ CITED_ANSWER = json.dumps(
 )
 
 RECORDS: list[dict[str, Any]] = []
+
+# The tracer check sends more than 100 headers.
+http.client._MAXHEADERS = 1000  # type: ignore[attr-defined]
 
 
 def _usage(
@@ -88,11 +93,16 @@ def _completion(body: dict[str, Any], kind: str, **fields: Any) -> dict[str, Any
     return {"id": "chatcmpl-stub", "object": kind, "model": body.get("model"), **fields}
 
 
-def chat_stream_events(body: dict[str, Any]) -> list[str]:
+def chat_stream_events(
+    body: dict[str, Any], reply: list[str] | None = None, cached: int = 0
+) -> list[str]:
     """The `data:` payloads of one streamed answer; usage only when the request asks for it."""
     kind = "chat.completion.chunk"
     events = []
-    for number, piece in enumerate(_content_pieces(body), 1):
+    pieces = _content_pieces(body)
+    if reply:
+        pieces[: len(reply)] = reply
+    for number, piece in enumerate(pieces, 1):
         choice = {
             "index": 0,
             "delta": {"content": piece},
@@ -101,15 +111,19 @@ def chat_stream_events(body: dict[str, Any]) -> list[str]:
         events.append(_completion(body, kind, choices=[choice]))
     options = body.get("stream_options")
     if isinstance(options, dict) and options.get("include_usage") is True:
-        usage = _usage({"cached_tokens": 0, "cache_write_tokens": CACHE_WRITE_STREAM})
+        usage = _usage({"cached_tokens": cached, "cache_write_tokens": CACHE_WRITE_STREAM})
         events.append(_completion(body, kind, choices=[], usage=usage))
     return [json.dumps(event, separators=(",", ":")) for event in events] + ["[DONE]"]
 
 
-def chat_reply(body: dict[str, Any]) -> dict[str, Any]:
+def chat_reply(
+    body: dict[str, Any], reply: list[str] | None = None, cached: int = 0
+) -> dict[str, Any]:
     name = _schema_name(body)
     content = CITED_ANSWER if name == "cited_answer" else "stub answer"
-    usage = _usage({"cached_tokens": 0, "cache_write_tokens": CACHE_WRITE_JSON})
+    if reply:
+        content = "".join(reply)
+    usage = _usage({"cached_tokens": cached, "cache_write_tokens": CACHE_WRITE_JSON})
     if name == "rerank_scores":
         ids = _candidate_ids(body)
         scores = [{"id": i, "score": max(0, 100 - 3 * place)} for place, i in enumerate(ids)]
@@ -170,14 +184,18 @@ class StubHandler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._json(400, {"error": {"message": "body is not a JSON object"}})
             return
+        marked = self.headers.get("X-Stub-Reply")
+        reply = marked.split(",") if marked else None
+        cached = int(self.headers.get("X-Stub-Cached", "0"))
         if body.get("fail"):
-            self._json(500, {"error": {"message": "stub 500"}})
+            message = "".join(reply) if reply else "stub 500"
+            self._json(500, {"error": {"message": message}})
             return
         path = urlsplit(self.path).path
         if path == "/v1/chat/completions" and body.get("stream") is True:
-            self._stream(chat_stream_events(body), record["sent"])
+            self._stream(chat_stream_events(body, reply, cached), record["sent"])
         elif path == "/v1/chat/completions":
-            self._json(200, chat_reply(body), RATE_LIMIT_HEADERS)
+            self._json(200, chat_reply(body, reply, cached), RATE_LIMIT_HEADERS)
         elif path == "/v1/embeddings":
             self._json(200, embeddings_reply(body), RATE_LIMIT_HEADERS)
         else:

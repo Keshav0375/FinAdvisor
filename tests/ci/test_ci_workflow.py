@@ -40,7 +40,7 @@ MOVED_JOBS = (
     "trivy",
 )
 GATES = ("backend-gate", "security-gate", "compose-gate", "kong-gate")
-JOBS = MOVED_JOBS + GATES + ("kong-config", "kong-integration")
+JOBS = MOVED_JOBS + GATES + ("kong-config", "kong-integration", "kong-plugin")
 
 
 def job_block(name: str) -> str:
