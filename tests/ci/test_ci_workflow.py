@@ -1,4 +1,4 @@
-"""Policy tests for .github/workflows/ci.yml (E0-T13).
+"""Policy tests for .github/workflows/ci-backend.yml, ci-security.yml and ci-compose.yml (E0-T13, E2-T3).
 
 Text-level checks with the standard library only (no YAML parser is installed before the backend
 install step). They pin what the ticket requires: read-only token, SHA-pinned actions, lockfile
@@ -14,9 +14,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
-CI = (WORKFLOWS / "ci.yml").read_text()
 
-JOBS = (
+
+def _read(name: str) -> str:
+    """Empty text for a missing file, so each test fails on its own assertion, not on import."""
+    path = WORKFLOWS / name
+    return path.read_text() if path.is_file() else ""
+
+
+BACKEND = _read("ci-backend.yml")
+SECURITY = _read("ci-security.yml")
+COMPOSE = _read("ci-compose.yml")
+FILES = (BACKEND, SECURITY, COMPOSE)
+ALL = "\n".join(FILES)
+
+MOVED_JOBS = (
     "backend-static",
     "backend-unit",
     "backend-integration",
@@ -25,54 +37,68 @@ JOBS = (
     "gitleaks",
     "trivy",
 )
+GATES = ("backend-gate", "security-gate", "compose-gate")
+JOBS = MOVED_JOBS + GATES
 
 
 def job_block(name: str) -> str:
     """Text of one top-level job: from its key to the next job key or the end of the file."""
-    match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", CI, re.M | re.S)
-    if match is None:
-        raise AssertionError(f"job {name} not found in ci.yml")
-    return match.group(1)
+    pattern = rf"^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)"
+    for text in FILES:  # one file at a time: in joined text a last job runs into the next file
+        match = re.search(pattern, text, re.M | re.S)
+        if match is not None:
+            return match.group(1)
+    raise AssertionError(f"job {name} not found in ci-backend.yml, ci-security.yml or ci-compose.yml")
 
 
 class WorkflowPolicyTest(unittest.TestCase):
     def test_triggers_are_pull_request_and_push_to_main_and_master(self) -> None:
         branches = r"    branches: \[main, master\]\n"
-        self.assertRegex(CI, rf"(?m)^on:\n  pull_request:\n{branches}  push:\n{branches}")
+        for number, text in enumerate(FILES):
+            with self.subTest(file=number):
+                self.assertRegex(text, rf"(?m)^on:\n  pull_request:\n{branches}  push:\n{branches}")
+        self.assertRegex(SECURITY, r'(?m)^  schedule:\n    - cron: "\d+ \d+ \* \* \d"')
 
     def test_top_level_permissions_are_read_only(self) -> None:
-        self.assertRegex(CI, r"(?m)^permissions:\n  contents: read\n")
-        self.assertNotRegex(CI, r"(?m)^\s+permissions:\s*write-all")
-        self.assertNotRegex(CI, r"(?m): write\s*$")
+        for number, text in enumerate(FILES):
+            with self.subTest(file=number):
+                self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
+                self.assertNotRegex(text, r"(?m)^\s+permissions:\s*write-all")
+                self.assertNotRegex(text, r"(?m): write\s*$")
 
     def test_concurrency_cancels_superseded_pull_request_runs(self) -> None:
-        self.assertRegex(CI, r"(?m)^concurrency:\n  group: .*\n  cancel-in-progress: .*pull_request")
+        for number, text in enumerate(FILES):
+            with self.subTest(file=number):
+                self.assertRegex(
+                    text, r"(?m)^concurrency:\n  group: .*\n  cancel-in-progress: .*pull_request"
+                )
 
     def test_every_job_is_present(self) -> None:
         for name in JOBS:
             job_block(name)
+        self.assertFalse((WORKFLOWS / "ci.yml").exists())
 
     def test_removed_v2_jobs_stay_out(self) -> None:
-        self.assertNotRegex(CI, r"(?m)^  (frontend|stub-chat-api|terraform-edge):")
+        self.assertNotRegex(ALL, r"(?m)^  (frontend|stub-chat-api|terraform-edge):")
 
     def test_every_job_has_a_timeout(self) -> None:
         for name in JOBS:
             self.assertIn("timeout-minutes:", job_block(name), name)
 
     def test_every_uses_is_pinned_to_a_full_sha_with_a_tag_comment(self) -> None:
-        uses = re.findall(r"^\s*(?:-\s+)?uses:\s*(\S.*)$", CI, re.M)
+        uses = re.findall(r"^\s*(?:-\s+)?uses:\s*(\S.*)$", ALL, re.M)
         self.assertGreaterEqual(len(uses), 6)
         for line in uses:
             self.assertRegex(line, r"^[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+){1,2}$", line)
 
     def test_installs_come_from_lock_files(self) -> None:
-        self.assertNotRegex(CI, r"pip install -e")
-        self.assertNotIn("poetry install --no-root", CI)
+        self.assertNotRegex(ALL, r"pip install -e")
+        self.assertNotIn("poetry install --no-root", ALL)
         for name in ("backend-static", "backend-unit", "backend-integration"):
             block = job_block(name)
             self.assertIn("poetry check --lock", block, name)
             self.assertIn("poetry install --with dev --no-interaction", block, name)
-        self.assertNotRegex(CI, r"npm (ci|install|i)\b")
+        self.assertNotRegex(ALL, r"npm (ci|install|i)\b")
 
     def test_no_dev_extra_anywhere_under_github(self) -> None:
         for path in (ROOT / ".github").rglob("*"):
@@ -92,6 +118,7 @@ class WorkflowPolicyTest(unittest.TestCase):
             "python scripts/fit_gate.py --check",
             "python scripts/check_gate_committed.py",
             "scripts/check_no_litellm.sh",
+            "tests/unit/test_import_rules.py",
         ):
             self.assertIn(command, block)
         self.assertNotIn("LLM_MODEL", block)
@@ -119,9 +146,9 @@ class WorkflowPolicyTest(unittest.TestCase):
     def test_postgres_image_matches_compose_and_major_file(self) -> None:
         compose = (ROOT / "docker-compose.yml").read_text()
         pattern = r"pgvector/pgvector:[A-Za-z0-9._-]+"
-        self.assertEqual(set(re.findall(pattern, CI)), set(re.findall(pattern, compose)))
+        self.assertEqual(set(re.findall(pattern, ALL)), set(re.findall(pattern, compose)))
         major = (ROOT / "ci" / "pg_major").read_text().strip()
-        for image in re.findall(pattern, CI):
+        for image in re.findall(pattern, ALL):
             self.assertTrue(image.endswith(f"-pg{major}"), image)
 
     def test_integration_password_expression_is_the_same_in_service_and_env(self) -> None:
@@ -139,15 +166,15 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertRegex(block, rf"DB_USER: {re.escape(user.group(1))}\b")
 
     def test_no_secrets_context_and_no_gitleaks_ignore(self) -> None:
-        self.assertIsNone(re.search(r"\$\{\{\s*secrets\.", CI))
+        self.assertIsNone(re.search(r"\$\{\{\s*secrets\.", ALL))
         self.assertFalse((ROOT / ".gitleaksignore").exists())
 
     def test_security_jobs_fail_on_a_finding_and_scan_what_the_ticket_names(self) -> None:
         self.assertIn("pip-audit -r", job_block("pip-audit"))
         self.assertIn("--strict", job_block("pip-audit"))
         self.assertIn("--without-hashes", job_block("pip-audit"))
-        for vuln in re.findall(r"--ignore-vuln (\S+)", CI):
-            self.assertRegex(CI, rf"#\s+{vuln} \S+ \(", vuln)
+        for vuln in re.findall(r"--ignore-vuln (\S+)", SECURITY):
+            self.assertRegex(SECURITY, rf"#\s+{vuln} \S+ \(", vuln)
         self.assertIn("expire 2027-", job_block("pip-audit"))
         block = job_block("gitleaks")
         self.assertIn("fetch-depth: 0", block)
@@ -173,6 +200,13 @@ class WorkflowPolicyTest(unittest.TestCase):
     def test_compose_teardown_names_the_compose_file(self) -> None:
         block = job_block("compose")
         self.assertEqual(block.count("docker compose -f docker-compose.yml"), 2)
+
+    def test_move_has_no_path_skip(self) -> None:
+        """PR 1 of the split (E2-T3): every moved job always runs."""
+        for name in MOVED_JOBS:
+            self.assertNotRegex(job_block(name), r"(?m)^    (needs|if):", name)
+        self.assertNotRegex(ALL, r"(?m)^  changes:")
+        self.assertNotIn("needs.changes", ALL)
 
 
 if __name__ == "__main__":
