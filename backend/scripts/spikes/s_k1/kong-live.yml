@@ -1,0 +1,80 @@
+# Spikes S-L1 and S-E1 (E2-T2): the four routes the scripts call. up.sh renders the two
+# placeholders inside the container at start; no key is in this file.
+_format_version: "3.0"
+services:
+  # Chat routes: plain services, so the body passes as sent; request-transformer adds the key.
+  - name: llm-answer
+    url: __S_K1_UPSTREAM__/v1/chat/completions
+    retries: 0
+    read_timeout: 65000
+    write_timeout: 65000
+    routes:
+      - name: llm-answer
+        paths: ["~/llm/answer$"]
+        methods: ["POST"]
+        response_buffering: false
+        plugins:
+          - name: request-transformer
+            config:
+              remove:
+                headers: ["Authorization", "apikey"]
+              add:
+                headers: ["Authorization:__S_K1_AUTH_HEADER__"]
+  - name: llm-degrade
+    url: __S_K1_UPSTREAM__/v1/chat/completions
+    retries: 0
+    read_timeout: 65000
+    write_timeout: 65000
+    routes:
+      - name: llm-degrade
+        paths: ["~/llm/degrade$"]
+        methods: ["POST"]
+        response_buffering: false
+        plugins:
+          - name: request-transformer
+            config:
+              remove:
+                headers: ["Authorization", "apikey"]
+              add:
+                headers: ["Authorization:__S_K1_AUTH_HEADER__"]
+  - name: llm-aux
+    url: __S_K1_UPSTREAM__/v1/chat/completions
+    retries: 0
+    read_timeout: 65000
+    write_timeout: 65000
+    routes:
+      - name: llm-aux
+        paths: ["~/llm/aux$"]
+        methods: ["POST"]
+        response_buffering: false
+        plugins:
+          - name: request-transformer
+            config:
+              remove:
+                headers: ["Authorization", "apikey"]
+              add:
+                headers: ["Authorization:__S_K1_AUTH_HEADER__"]
+  - name: llm-embeddings
+    url: http://localhost:32000   # nothing listens here; ai-proxy sets the target
+    retries: 0
+    read_timeout: 65000
+    write_timeout: 65000
+    routes:
+      - name: llm-embeddings
+        paths: ["~/llm/embeddings$"]
+        methods: ["POST"]
+        response_buffering: false
+        plugins:
+          - name: ai-proxy
+            config:
+              route_type: preserve
+              max_request_body_size: 1048576
+              auth:
+                header_name: Authorization
+                header_value: "{vault://env/s-k1-auth-header}"
+              model:
+                provider: openai
+                name: text-embedding-3-small
+                options:
+                  upstream_path: /v1/embeddings
+                  upstream_url: __S_K1_UPSTREAM__/v1/embeddings

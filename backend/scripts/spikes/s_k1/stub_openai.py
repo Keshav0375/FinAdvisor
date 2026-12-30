@@ -1,4 +1,4 @@
-"""Stand-in for the OpenAI API, for spike S-K1 (E2-T1). Stdlib only.
+"""Stand-in for the OpenAI API, for spikes S-K1, S-L1 and S-E1 (E2-T1, E2-T2). Stdlib only.
 
 Env: STUB_PORT (8080), STUB_CHUNK_GAP_S (0.5). GET /__requests returns what came in,
 DELETE /__requests clears it. Every number is made up and unique, so a check can tell them apart.
@@ -30,17 +30,53 @@ PROMPT_TOKENS = 7351
 COMPLETION_TOKENS = 2467
 CACHE_WRITE_STREAM = 5813
 CACHE_WRITE_JSON = 6199
+CITED_ANSWER = json.dumps(
+    {
+        "sufficient": True,
+        "sentences": [
+            {"text": "Stub answer.", "citations": [{"source": "S1", "quote": "stub quote"}]}
+        ],
+    },
+    separators=(",", ":"),
+)
 
 RECORDS: list[dict[str, Any]] = []
 
 
-def _usage(details: dict[str, int]) -> dict[str, Any]:
+def _usage(
+    details: dict[str, int], prompt: int = PROMPT_TOKENS, completion: int = COMPLETION_TOKENS
+) -> dict[str, Any]:
     return {
-        "prompt_tokens": PROMPT_TOKENS,
-        "completion_tokens": COMPLETION_TOKENS,
-        "total_tokens": PROMPT_TOKENS + COMPLETION_TOKENS,
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": prompt + completion,
         "prompt_tokens_details": details,
     }
+
+
+def _schema_name(body: dict[str, Any]) -> str | None:
+    response_format = body.get("response_format")
+    if not isinstance(response_format, dict):
+        return None
+    schema = response_format.get("json_schema")
+    return schema.get("name") if isinstance(schema, dict) else None
+
+
+def _candidate_ids(body: dict[str, Any]) -> list[Any]:
+    """The ids of a rerank call, read from its last message; none found gives an empty list."""
+    try:
+        candidates = json.loads(body["messages"][-1]["content"])["candidates"]
+        return [candidate["id"] for candidate in candidates]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return []
+
+
+def _content_pieces(body: dict[str, Any]) -> list[str]:
+    if _schema_name(body) != "cited_answer":
+        return [f"part{number} " for number in range(1, CONTENT_EVENTS + 1)]
+    size = len(CITED_ANSWER) // CONTENT_EVENTS
+    cuts = [size * number for number in range(CONTENT_EVENTS)] + [len(CITED_ANSWER)]
+    return [CITED_ANSWER[start:end] for start, end in zip(cuts, cuts[1:], strict=False)]
 
 
 def _completion(body: dict[str, Any], kind: str, **fields: Any) -> dict[str, Any]:
@@ -51,10 +87,10 @@ def chat_stream_events(body: dict[str, Any]) -> list[str]:
     """The `data:` payloads of one streamed answer; usage only when the request asks for it."""
     kind = "chat.completion.chunk"
     events = []
-    for number in range(1, CONTENT_EVENTS + 1):
+    for number, piece in enumerate(_content_pieces(body), 1):
         choice = {
             "index": 0,
-            "delta": {"content": f"part{number} "},
+            "delta": {"content": piece},
             "finish_reason": "stop" if number == CONTENT_EVENTS else None,
         }
         events.append(_completion(body, kind, choices=[choice]))
@@ -66,18 +102,29 @@ def chat_stream_events(body: dict[str, Any]) -> list[str]:
 
 
 def chat_reply(body: dict[str, Any]) -> dict[str, Any]:
-    details: dict[str, int] = {"cached_tokens": 0}
-    details["cache_write_tokens"] = CACHE_WRITE_JSON
-    message = {"role": "assistant", "content": "stub answer"}
+    name = _schema_name(body)
+    content = CITED_ANSWER if name == "cited_answer" else "stub answer"
+    usage = _usage({"cached_tokens": 0, "cache_write_tokens": CACHE_WRITE_JSON})
+    if name == "rerank_scores":
+        ids = _candidate_ids(body)
+        scores = [{"id": i, "score": max(0, 100 - 3 * place)} for place, i in enumerate(ids)]
+        content = json.dumps({"scores": scores})
+        # Sized from the request: with the fixed numbers 2,000 calls would pass the S-E1 budget.
+        usage = _usage(
+            {"cached_tokens": 0, "cache_write_tokens": 0},
+            prompt=len(json.dumps(body)) // 4,
+            completion=10 * len(ids),
+        )
+    message = {"role": "assistant", "content": content}
     choices = [{"index": 0, "message": message, "finish_reason": "stop"}]
-    return _completion(body, "chat.completion", choices=choices, usage=_usage(details))
+    return _completion(body, "chat.completion", choices=choices, usage=usage)
 
 
 def embeddings_reply(body: dict[str, Any]) -> dict[str, Any]:
     return {
         "object": "list",
         "model": body.get("model"),
-        "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+        "data": [{"object": "embedding", "index": 0, "embedding": [0.1] * 1024}],
         "usage": {"prompt_tokens": PROMPT_TOKENS, "total_tokens": PROMPT_TOKENS},
     }
 
