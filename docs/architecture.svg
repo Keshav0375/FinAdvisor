@@ -1,0 +1,237 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1250" width="1800" height="1250" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="FinAdvisor big picture: Docker images, user, edge, api steps 1 to 8, Postgres, internal load balancer, Kong, OpenAI, Langfuse and the document pipeline"><defs><marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker><marker id="b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="17" markerHeight="17" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/></marker></defs><rect width="1800" height="1250" fill="#ffffff"/>
+<text x="40" y="42" font-size="26" font-weight="700" fill="#0f172a" text-anchor="start">FinAdvisor: from the question to the response</text>
+<text x="40" y="66" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">Thick blue: the main path. Thin: data and model calls. Dotted: side paths. Follow the numbers 1 to 8.</text>
+<rect x="890" y="56" width="890" height="104" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="906" y="81" font-size="16" font-weight="700" fill="#334155">Docker images</text>
+<rect x="1030" y="76" width="166" height="64" rx="9" fill="#e5e7eb" stroke="#4b5563" stroke-width="2"/>
+<text x="1113.0" y="104.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Build once</text>
+<text x="1113.0" y="124.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">fa-api and fa-kong</text>
+<rect x="1216" y="76" width="166" height="64" rx="9" fill="#e5e7eb" stroke="#4b5563" stroke-width="2"/>
+<text x="1299.0" y="104.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">ECR</text>
+<text x="1299.0" y="124.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">keeps each version</text>
+<path d="M1196,108 L1213,108" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="1402" y="76" width="166" height="64" rx="9" fill="#e5e7eb" stroke="#4b5563" stroke-width="2"/>
+<text x="1485.0" y="104.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">ECS Fargate</text>
+<text x="1485.0" y="124.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">runs api, worker, Kong</text>
+<path d="M1382,108 L1399,108" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="1588" y="76" width="166" height="64" rx="9" fill="#e5e7eb" stroke="#4b5563" stroke-width="2"/>
+<text x="1671.0" y="104.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Rollback</text>
+<text x="1671.0" y="124.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">to the last good image</text>
+<path d="M1568,108 L1585,108" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="270" y="86" width="560" height="170" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="286" y="111" font-size="16" font-weight="700" fill="#334155">Edge <tspan font-weight="400" fill="#475569">checks before our code</tspan></text>
+<rect x="40" y="120" width="190" height="100" rx="9" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="135.0" y="157.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">User</text>
+<text x="135.0" y="177.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">advisor in the browser</text>
+<text x="135.0" y="195.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">(React SPA)</text>
+<rect x="330" y="120" width="200" height="100" rx="9" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="430.0" y="157.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">CloudFront + WAF</text>
+<text x="430.0" y="177.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">HTTPS, firewall,</text>
+<text x="430.0" y="195.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">size limit</text>
+<rect x="620" y="120" width="190" height="100" rx="9" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="715.0" y="157.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Public ALB</text>
+<text x="715.0" y="177.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">load balancer,</text>
+<text x="715.0" y="195.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">allowed paths only</text>
+<path d="M230,150 L327,150" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M330,192 L233,192" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M530,150 L617,150" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M620,192 L533,192" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<rect x="246.8" y="127" width="66.4" height="19" fill="#ffffff"/>
+<text x="280" y="141" font-size="13.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">question</text>
+<rect x="20" y="310" width="1760" height="260" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="160" y="335" font-size="16" font-weight="700" fill="#334155">api (FastAPI) <tspan font-weight="400" fill="#475569">one fixed sequence for each question, no agent loop</tspan></text>
+<path d="M715,220 L715,284 L136,284 L136,357" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<rect x="40" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="136.0" y="416.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Check the user</text>
+<text x="136.0" y="436.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">clean headers, token,</text>
+<text x="136.0" y="454.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">tenant, role,</text>
+<text x="136.0" y="472.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">request limit</text>
+<circle cx="136.0" cy="375" r="15" fill="#15803d"/>
+<text x="136.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+<rect x="258" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="354.0" y="416.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Check the question</text>
+<text x="354.0" y="436.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">hide personal data,</text>
+<text x="354.0" y="454.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">find prompt injection,</text>
+<text x="354.0" y="472.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">find the as-of date</text>
+<circle cx="354.0" cy="375" r="15" fill="#15803d"/>
+<text x="354.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<rect x="476" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="572.0" y="416.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Cache and embed</text>
+<text x="572.0" y="436.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">reserve tenant budget,</text>
+<text x="572.0" y="454.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">same question before?</text>
+<text x="572.0" y="472.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">question into a vector</text>
+<circle cx="572.0" cy="375" r="15" fill="#15803d"/>
+<text x="572.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+<rect x="694" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="790.0" y="416.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Hybrid search</text>
+<text x="790.0" y="436.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">vector + full text,</text>
+<text x="790.0" y="454.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">only permitted documents,</text>
+<text x="790.0" y="472.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">best 30 passages</text>
+<circle cx="790.0" cy="375" r="15" fill="#15803d"/>
+<text x="790.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+<rect x="912" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="1008.0" y="425.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Rerank</text>
+<text x="1008.0" y="445.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">score the first 15,</text>
+<text x="1008.0" y="463.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">keep the best 6</text>
+<circle cx="1008.0" cy="375" r="15" fill="#15803d"/>
+<text x="1008.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+<rect x="1130" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="1226.0" y="416.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Evidence gate</text>
+<text x="1226.0" y="436.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">are the passages</text>
+<text x="1226.0" y="454.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">strong enough</text>
+<text x="1226.0" y="472.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">to answer?</text>
+<circle cx="1226.0" cy="375" r="15" fill="#15803d"/>
+<text x="1226.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">6</text>
+<rect x="1348" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="1444.0" y="416.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Write the answer</text>
+<text x="1444.0" y="436.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">llm_gateway: retry,</text>
+<text x="1444.0" y="454.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">fallback to luna;</text>
+<text x="1444.0" y="472.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">each claim has a quote</text>
+<circle cx="1444.0" cy="375" r="15" fill="#15803d"/>
+<text x="1444.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">7</text>
+<rect x="1566" y="375" width="192" height="125" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="1662.0" y="416.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Verify each sentence</text>
+<text x="1662.0" y="436.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">source, quote, numbers,</text>
+<text x="1662.0" y="454.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">personal data;</text>
+<text x="1662.0" y="472.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">drop what fails</text>
+<circle cx="1662.0" cy="375" r="15" fill="#15803d"/>
+<text x="1662.0" y="380.5" font-size="16" font-weight="700" fill="#fff" text-anchor="middle">8</text>
+<path d="M232,437 L255,437" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M450,437 L473,437" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M668,437 L691,437" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M886,437 L909,437" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M1104,437 L1127,437" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M1322,437 L1345,437" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M1540,437 L1563,437" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<rect x="1319.05" y="410" width="29.9" height="19" fill="#ffffff"/>
+<text x="1334" y="424" font-size="13.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">yes</text>
+<path d="M1662.0,357 L1662.0,192 L813,192" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M1226.0,357 L1226.0,196" fill="none" stroke="#b91c1c" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#r)"/>
+<rect x="1230.0" y="290" width="132.1" height="19" fill="#ffffff"/>
+<text x="1234.0" y="304" font-size="13.5" font-weight="700" fill="#b91c1c" text-anchor="start">no: clear refusal</text>
+<rect x="1263.5" y="166" width="373.0" height="19" fill="#ffffff"/>
+<text x="1450" y="180" font-size="13.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">response: cited answer, sentence by sentence (SSE)</text>
+<rect x="246.8" y="198" width="66.4" height="19" fill="#ffffff"/>
+<text x="280" y="212" font-size="13.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">response</text>
+<rect x="40" y="680" width="192" height="100" rx="9" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="136.0" y="717.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Cognito</text>
+<text x="136.0" y="737.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">login and</text>
+<text x="136.0" y="755.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">login keys</text>
+<path d="M136,500 L136,677" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#g)"/>
+<rect x="88.2" y="608" width="95.6" height="19" fill="#ffffff"/>
+<text x="136" y="622" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">verify token</text>
+<path d="M40,195 L10,195 L10,730 L37,730" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#g)"/>
+<path d="M490,691 v148 a170.0,11 0 0 0 340,0 v-148 a170.0,11 0 0 0 -340,0 a170.0,11 0 0 0 340,0" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<path d="M490,691 a170.0,11 0 0 1 340,0" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<text x="660.0" y="739.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Postgres 17 + pgvector</text>
+<text x="660.0" y="759.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">passages, vectors, full text</text>
+<text x="660.0" y="777.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">chats, events</text>
+<text x="660.0" y="795.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">cost of each model call (llm_ledger)</text>
+<text x="660.0" y="813.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">row-level security for each tenant</text>
+<path d="M262,691 v148 a100.0,11 0 0 0 200,0 v-148 a100.0,11 0 0 0 -200,0 a100.0,11 0 0 0 200,0" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<path d="M262,691 a100.0,11 0 0 1 200,0" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<text x="362.0" y="730.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Redis</text>
+<text x="362.0" y="750.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">answer cache</text>
+<text x="362.0" y="768.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">limits: user, tenant</text>
+<text x="362.0" y="786.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">resume a cut stream</text>
+<text x="362.0" y="804.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">(fast, shared by all</text>
+<text x="362.0" y="822.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">copies of the api)</text>
+<path d="M200,503 L200,540 L310,540 L310,677" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)" marker-start="url(#g)"/>
+<rect x="269.5" y="608" width="81.0" height="19" fill="#ffffff"/>
+<text x="310" y="622" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">user limit</text>
+<path d="M522.0,503 L522.0,540 L410,540 L410,677" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)" marker-start="url(#g)"/>
+<rect x="387.75" y="608" width="44.5" height="19" fill="#ffffff"/>
+<text x="410" y="622" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">cache</text>
+<path d="M790.0,503 L790.0,677" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)" marker-start="url(#g)"/>
+<rect x="764.1" y="608" width="51.8" height="19" fill="#ffffff"/>
+<text x="790.0" y="622" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">search</text>
+<rect x="930" y="680" width="630" height="95" rx="9" fill="#ffedd5" stroke="#c2410c" stroke-width="2"/>
+<text x="1245.0" y="715.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Kong: AI gateway, model routes /llm only</text>
+<text x="1245.0" y="735.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">private service, plugins: key-auth, rate-limiting, ai-proxy, langfuse-tracer</text>
+<text x="1245.0" y="753.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">the only place with the OpenAI key</text>
+<rect x="930" y="590" width="630" height="50" rx="9" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="1245.0" y="620.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Internal ALB: private, model calls only</text>
+<path d="M960.0,640 L960.0,677" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M1053.0,640 L1053.0,677" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M1444.0,640 L1444.0,677" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)"/>
+<path d="M617.0,500 L617.0,540 L960,540 L960,587" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="937.75" y="551" width="44.5" height="19" fill="#ffffff"/>
+<text x="960" y="565" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">embed</text>
+<path d="M1053.0,500 L1053.0,587" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="1027.1" y="551" width="51.8" height="19" fill="#ffffff"/>
+<text x="1053.0" y="565" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">rerank</text>
+<path d="M1444.0,503 L1444.0,587" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)" marker-start="url(#b)"/>
+<rect x="1385.25" y="551" width="117.5" height="19" fill="#ffffff"/>
+<text x="1444.0" y="565" font-size="13.5" font-weight="700" fill="#1d4ed8" text-anchor="middle">answer (stream)</text>
+<rect x="930" y="850" width="630" height="120" rx="12" fill="#f5f3ff" stroke="#6d28d9" stroke-width="1.5"/>
+<text x="1245" y="872" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">OpenAI</text>
+<rect x="945" y="886" width="205" height="68" rx="9" fill="#ede9fe" stroke="#6d28d9" stroke-width="2"/>
+<text x="1047.5" y="916.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">embed</text>
+<text x="1047.5" y="936.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">text-embedding-3-small</text>
+<rect x="1160" y="886" width="180" height="68" rx="9" fill="#ede9fe" stroke="#6d28d9" stroke-width="2"/>
+<text x="1250.0" y="916.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">rerank</text>
+<text x="1250.0" y="936.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">gpt-6-luna</text>
+<rect x="1350" y="886" width="195" height="68" rx="9" fill="#ede9fe" stroke="#6d28d9" stroke-width="2"/>
+<text x="1447.5" y="916.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">answer</text>
+<text x="1447.5" y="936.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">gpt-6.1-terra</text>
+<path d="M1047,775 L1047,847" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M1250,775 L1250,847" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M1447,775 L1447,847" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round" marker-end="url(#b)" marker-start="url(#b)"/>
+<rect x="1625" y="680" width="155" height="95" rx="9" fill="#e5e7eb" stroke="#4b5563" stroke-width="2"/>
+<text x="1702.5" y="715.0" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Langfuse</text>
+<text x="1702.5" y="735.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">traces, tokens,</text>
+<text x="1702.5" y="753.0" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">cost, scores</text>
+<path d="M1560,727 L1622,727" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#g)"/>
+<path d="M1682.0,500 L1682.0,677" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#g)"/>
+<rect x="1656.1" y="608" width="51.8" height="19" fill="#ffffff"/>
+<text x="1682.0" y="622" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">traces</text>
+<rect x="20" y="1030" width="1540" height="195" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="355" y="1055" font-size="16" font-weight="700" fill="#334155">Document pipeline <tspan font-weight="400" fill="#475569">runs before the questions</tspan></text>
+<rect x="40" y="1085" width="190" height="90" rx="9" fill="#e5e7eb" stroke="#4b5563" stroke-width="2"/>
+<text x="135.0" y="1117.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Public sources</text>
+<text x="135.0" y="1137.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">eCFR, SEC, EUR-Lex,</text>
+<text x="135.0" y="1155.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">legislation.gov.uk</text>
+<path d="M230,1130 L282,1130" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="285" y="1085" width="104" height="90" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="337.0" y="1117.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Fetch, parse</text>
+<text x="337.0" y="1137.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">new and</text>
+<text x="337.0" y="1155.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">changed</text>
+<rect x="407" y="1085" width="104" height="90" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="459.0" y="1117.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Scan</text>
+<text x="459.0" y="1137.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">injection,</text>
+<text x="459.0" y="1155.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">personal data</text>
+<rect x="529" y="1085" width="104" height="90" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="581.0" y="1117.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Chunk</text>
+<text x="581.0" y="1137.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">hide personal</text>
+<text x="581.0" y="1155.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">data, split</text>
+<rect x="651" y="1085" width="104" height="90" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="703.0" y="1117.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Embed</text>
+<text x="703.0" y="1137.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">new chunks</text>
+<text x="703.0" y="1155.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">only</text>
+<rect x="773" y="1085" width="104" height="90" rx="9" fill="#dcfce7" stroke="#15803d" stroke-width="2"/>
+<text x="825.0" y="1117.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Publish</text>
+<text x="825.0" y="1137.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">one</text>
+<text x="825.0" y="1155.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">transaction</text>
+<path d="M389,1130 L404,1130" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M511,1130 L526,1130" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M633,1130 L648,1130" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M755,1130 L770,1130" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M262,886 v78 a75.0,11 0 0 0 150,0 v-78 a75.0,11 0 0 0 -150,0 a75.0,11 0 0 0 150,0" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<path d="M262,886 a75.0,11 0 0 1 150,0" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<text x="337.0" y="917.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">S3</text>
+<text x="337.0" y="937.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">original files,</text>
+<text x="337.0" y="955.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">parsed sections</text>
+<path d="M337,1085 L337,978" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M800,1085 L800,853" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="723.0" y="991" width="154.0" height="19" fill="#ffffff"/>
+<text x="800" y="1005" font-size="13.5" font-weight="600" fill="#0f172a" text-anchor="middle">passages and vectors</text>
+<rect x="960" y="1085" width="190" height="90" rx="9" fill="#ffedd5" stroke="#c2410c" stroke-width="2"/>
+<text x="1055.0" y="1126.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Kong sidecar</text>
+<text x="1055.0" y="1146.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">same /llm routes</text>
+<path d="M703,1175 L703,1200 L1055,1200 L1055,1178" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<path d="M1055,1085 L1055,957" fill="none" stroke="#334155" stroke-width="2" stroke-linejoin="round" marker-end="url(#g)"/>
+<rect x="1210" y="1085" width="330" height="90" rx="9" fill="#e5e7eb" stroke="#4b5563" stroke-width="2"/>
+<text x="1375.0" y="1117.5" font-size="16" font-weight="700" fill="#0f172a" text-anchor="middle">Bad document?</text>
+<text x="1375.0" y="1137.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">The scan moves it to quarantine.</text>
+<text x="1375.0" y="1155.5" font-size="13.5" font-weight="400" fill="#0f172a" text-anchor="middle">It never gets into the index.</text>
+</svg>
