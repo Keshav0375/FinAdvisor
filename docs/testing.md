@@ -57,7 +57,8 @@ call. `backend/tests/llm_gateway/test_cassettes.py` replays them under the base 
 - `openai_degrade_cited` (URL `/llm/degrade`)
 
 `openai_embeddings` (URL `/llm/embeddings`, hand-made vectors) is replayed by
-`backend/tests/unit/test_embed.py`.
+`backend/tests/unit/test_embed.py`. `openai_rerank` (URL `/llm/aux`, hand-made scores) is replayed by
+`backend/tests/unit/test_rerank.py`.
 
 ## Race harness
 
