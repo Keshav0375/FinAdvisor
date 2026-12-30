@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Spike S-K1 (E2-T1): can Kong OSS 3.9.5 without a licence carry every model call?
-# Starts Kong and a stub OpenAI upstream and prints one PASS or FAIL line per question.
+# Starts Kong and a stub OpenAI upstream and prints one PASS or FAIL line per question, then
+# detail lines on two fallbacks for the chat routes (kong-fallback.yml).
 # Exit 0: all checks ran, whatever the results. Exit 2: a check could not run.
 # Needs docker, curl and python3; no OpenAI key. Run from any directory.
 # Knob: S_K1_KONG_IMAGE (default kong:3.9.5).
@@ -13,6 +14,7 @@ NET="fa-s-k1-$$-net"
 STUB="fa-s-k1-$$-stub"
 KONG="fa-s-k1-$$-kong"
 TMP=""
+CONTAINER_CMD=""
 # The exit status comes from this flag, never from $?: bash 3.2 reports 0 to the trap when the
 # script dies on an unbound variable.
 COMPLETED=0
@@ -26,7 +28,7 @@ cleanup() {
   exit 2
 }
 trap cleanup EXIT
-trap 'exit 2' INT TERM
+trap 'exit 2' HUP INT TERM
 
 could_not_run() {
   echo "could not run: $*" >&2
@@ -63,7 +65,8 @@ curl -fs -o /dev/null --max-time 2 "http://$STUB_ADDR/__requests" || {
   could_not_run "the stub did not start"
 }
 
-# start_kong <config file> [docker run args]; sets PROXY_ADDR.
+# start_kong <config file> [docker run args]; sets PROXY_ADDR. CONTAINER_CMD replaces the
+# image command.
 start_kong() {
   local config="$1" status=""
   shift
@@ -73,7 +76,7 @@ start_kong() {
     -e KONG_DATABASE=off -e KONG_DECLARATIVE_CONFIG=/opt/kong.yml \
     -e KONG_PLUGINS=bundled,s-k1-hello -e 'KONG_LUA_PACKAGE_PATH=/opt/s-k1/?.lua;;' \
     -e KONG_STATUS_LISTEN=0.0.0.0:8100 -e KONG_PROXY_ERROR_LOG=/dev/stderr \
-    -e S_K1_AUTH_HEADER "$@" "$IMAGE" >/dev/null
+    -e S_K1_AUTH_HEADER "$@" "$IMAGE" ${CONTAINER_CMD:+sh -c "$CONTAINER_CMD"} >/dev/null
   for _ in $(seq 1 120); do
     [ "$(docker inspect -f '{{.State.Running}}' "$KONG")" = true ] || break
     status="$(docker port "$KONG" 8100/tcp | head -n 1)" || break
@@ -98,21 +101,29 @@ import http.client
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
+from collections import Counter
 
 PHASE, PROXY, STUB, KONG, TMP, MAIN_CONFIG = sys.argv[1:7]
 AUTH = os.environ["S_K1_AUTH_HEADER"]
 CLIENT_AUTH = "Bearer " + "not-the-key"  # what the caller sends; Kong must replace it
 CHAT = "/llm/answer"
 EMBED = "/llm/embeddings"
+D4_CHAT = "/llm/d4"  # kong-fallback.yml
+PRESERVE_CHAT = "/llm/preserve-chat"  # kong-fallback.yml
+VAULT_REF = "{vault://env/s-k1-auth-header}"
 CHAT_MODEL = "gpt-6.1-terra"
 EMBED_MODEL = "text-embedding-3-small"
 EMBED_BODY = {"model": EMBED_MODEL, "input": "one passage", "dimensions": 1024}
 # Expected values are written here, not read from the stub file.
 ROW1_EVENTS = 4
 GAP_S = 0.5
+NEED_S = 0.8 * (ROW1_EVENTS - 1) * GAP_S
+ROW2_REQUESTS = 8  # Kong's key order differs per call, so one request can pass by luck
+SPLITS = (("whole usage line", None), ("split usage line", {"X-Stub-Split": "1"}))
 RATE_LIMITS = {
     "x-ratelimit-limit-requests": "5003",
     "x-ratelimit-limit-tokens": "800009",
@@ -127,7 +138,11 @@ USAGE_LOG = re.compile(
     r"s-k1 usage prompt_tokens=7351 completion_tokens=2467 cache_write_tokens=5813(?!\d)"
 )
 SIZES = (4096, 8193, 10241, 12288, 16384, 20480, 1100000)
+EDGE_SIZES = (10000, 10241, 10800, 11500)
+EDGE_TRIES = 5
 MIB = 1048576
+LARGE = 1500000
+CACHE_PATH = ("usage", "prompt_tokens_details", "cache_write_tokens")
 MISSING = object()
 
 
@@ -153,6 +168,14 @@ def canon(obj):
 
 def same(got, sent):
     return got is not MISSING and canon(got) == canon(sent)
+
+
+def ordered_format(raw):
+    """`response_format` as nested (key, value) lists, so that == sees the key order."""
+    try:
+        return dict(json.loads(raw, object_pairs_hook=list))["response_format"]
+    except (ValueError, TypeError, KeyError):
+        return MISSING
 
 
 def show(value):
@@ -279,18 +302,20 @@ def usage_events(reply):
     return [event for event in events if isinstance(dig(event, "usage"), dict)]
 
 
+def spread(reply):
+    return reply.events[-1][0] - reply.events[0][0] if reply.events else 0.0
+
+
 def sse_check():
     reply = send(CHAT, answer_body())
-    spread = reply.events[-1][0] - reply.events[0][0] if reply.events else 0.0
-    need = 0.8 * (ROW1_EVENTS - 1) * GAP_S
     ok = (
         reply.status == 200
         and reply.rec is not None
         and len(reply.events) >= ROW1_EVENTS
-        and spread >= need
+        and spread(reply) >= NEED_S
     )
     detail = "status=%s data_lines=%d first_to_last=%.2fs needed>=%.2fs stream_bytes=%d" % (
-        reply.status, len(reply.events), spread, need, len(reply.raw))
+        reply.status, len(reply.events), spread(reply), NEED_S, len(reply.raw))
     return ok, detail
 
 
@@ -302,19 +327,33 @@ def row_01():
 
 def row_02():
     body = answer_body()
-    reply = send(CHAT, body)
-    field = same(dig(reply.got, "response_format"), body["response_format"])
-    whole = same(reply.got, body)
-    got = reply.got if isinstance(reply.got, dict) else {}
-    differ = sorted(
-        key for key in set(got) | set(body) if not same(dig(got, key), body.get(key, MISSING))
-    )
+    sent_order = ordered_format(json.dumps(body))
+    replies = [send(CHAT, body) for _ in range(ROW2_REQUESTS)]
+    status_ok = sum(r.status == 200 for r in replies)
+    field = all(same(dig(r.got, "response_format"), body["response_format"]) for r in replies)
+    whole = all(same(r.got, body) for r in replies)
+    differ = sorted({
+        key
+        for r in replies
+        for key in set(r.got if isinstance(r.got, dict) else {}) | set(body)
+        if not same(dig(r.got, key), body.get(key, MISSING))
+    })
+    ordered = sum(ordered_format(r.got_raw) == sent_order for r in replies)
+    first = 0
+    for r in replies:
+        properties = dig(r.got, "response_format", "json_schema", "schema", "properties")
+        first += isinstance(properties, dict) and list(properties)[:1] == ["sufficient"]
     control = send(CHAT, dict(answer_body(), top_k=5))
     dropped = isinstance(control.got, dict) and "top_k" not in control.got
-    ok = reply.status == 200 and field and whole and dropped
+    ok = status_ok == ROW2_REQUESTS and field and whole and ordered == ROW2_REQUESTS and dropped
     return ok, [
-        "status=%s response_format equal: %s; whole body equal: %s; keys that differ: %s" % (
-            reply.status, yes(field), yes(whole), ", ".join(differ) or "none"),
+        "status=200 on %d of %d equal requests; response_format values equal: %s; whole body "
+        "values equal: %s; keys that differ: %s" % (
+            status_ok, ROW2_REQUESTS, yes(field), yes(whole), ", ".join(differ) or "none"),
+        "response_format key order at the stub as sent: %d of %d requests" % (
+            ordered, ROW2_REQUESTS),
+        "schema properties at the stub with sufficient first: %d of %d requests" % (
+            first, ROW2_REQUESTS),
         "control: top_k sent to the chat route was removed before the stub: %s" % yes(dropped),
     ]
 
@@ -331,7 +370,7 @@ def row_03():
 
 def row_04():
     ok, details = True, []
-    for name, headers in (("whole usage line", None), ("split usage line", {"X-Stub-Split": "1"})):
+    for name, headers in SPLITS:
         reply = send(CHAT, answer_body(), headers)
         options = dig(reply.got, "stream_options")
         sent = reply.rec["sent"] if reply.rec else []
@@ -381,9 +420,13 @@ def sized(body, pad_into, size):
     return data, text
 
 
+def chat_sized(size, model=CHAT_MODEL):
+    body = {"model": model, "messages": [{"role": "user", "content": ""}]}
+    return sized(body, lambda b, t: b["messages"][0].update(content=t), size)
+
+
 def try_chat_size(size, chunked=False):
-    body = {"model": CHAT_MODEL, "messages": [{"role": "user", "content": ""}]}
-    data, text = sized(body, lambda b, t: b["messages"][0].update(content=t), size)
+    data, text = chat_sized(size)
     reply = send(CHAT, data, chunked=chunked)
     whole = dig(reply.got, "messages", 0, "content") == text
     passed = reply.status == 200 and reply.rec is not None and whole
@@ -394,22 +437,47 @@ def try_chat_size(size, chunked=False):
     return passed, "%d bytes%s: %s" % (size, " chunked" if chunked else "", line)
 
 
-def preserve_over_limit():
-    body = {"model": EMBED_MODEL, "input": ""}
-    data, _ = sized(body, lambda b, t: b.update(input=t), 1500000)
-    reply = send(EMBED, data)
-    got = len(reply.got_raw) if reply.got_raw is not None else 0
-    return "preserve 1500000 bytes: status=%s stub_received=%s (%d bytes)" % (
-        reply.status, yes(reply.rec is not None), got)
+def raw_post(data, headers_first):
+    """POST on one socket, headers and body in one write or the headers first; the status."""
+    head = (
+        "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\n"
+        "Content-Length: %d\r\nConnection: close\r\n\r\n" % (CHAT, PROXY, len(data))
+    ).encode()
+    host, port = PROXY.rsplit(":", 1)
+    with socket.create_connection((host, int(port)), timeout=90) as sock:
+        if headers_first:
+            sock.sendall(head)
+            time.sleep(0.2)
+            sock.sendall(data)
+        else:
+            sock.sendall(head + data)
+        response = http.client.HTTPResponse(sock, method="POST")
+        response.begin()
+        response.read()
+        return response.status
+
+
+def large_embed(model):
+    body = {"model": model, "input": ""}
+    data, _ = sized(body, lambda b, t: b.update(input=t), LARGE)
+    return send(EMBED, data)
+
+
+def seen_model(reply):
+    return show(dig(reply.got, "model")) if reply.rec else "stub not called"
 
 
 def row_07():
     at_limit, line = try_chat_size(MIB)
     details = list(SAVED.get("row7", ["defaults not measured"]))
     details.append("with 1 MB limit and 1 MB buffer, " + line)
-    for size, chunked in ((MIB + 1, False), (1500000, False), (MIB + 1, True)):
+    for size, chunked in ((MIB + 1, False), (1310000, False), (1330000, False), (LARGE, False),
+                          (MIB + 1, True)):
         details.append("with 1 MB limit and 1 MB buffer, " + try_chat_size(size, chunked)[1])
-    details.append(preserve_over_limit())
+    reply = large_embed(EMBED_MODEL)
+    got = len(reply.got_raw) if reply.got_raw is not None else 0
+    details.append("preserve %d bytes: status=%s stub_received=%s (%d bytes)" % (
+        LARGE, reply.status, yes(reply.rec is not None), got))
     return SAVED.get("small_ok") is True and at_limit, details
 
 
@@ -418,24 +486,37 @@ def kong_log():
     return (done.stdout + done.stderr).decode(errors="replace")
 
 
-def row_08(sse_ok):
+def logged_stream(route, headers=None):
+    """One streamed answer call: the reply, the usage lines s-k1-hello added, and the last one."""
     time.sleep(1)  # let the lines of earlier streams arrive
     before = len(USAGE_LOG.findall(kong_log()))
-    reply = send(CHAT, answer_body())
+    reply = send(route, answer_body(), headers)
     for _ in range(10):
         time.sleep(0.5)
         if len(USAGE_LOG.findall(kong_log())) > before:
             break
     time.sleep(0.5)
-    log = kong_log()
-    found = USAGE_LOG.findall(log)
-    new = len(found) - before
-    errors = [x for x in log.splitlines() if "s-k1-hello" in x and "[error]" in x]
-    ok = reply.status == 200 and reply.rec is not None and new == 1 and sse_ok
-    return ok, [
-        "Kong log lines for this one stream: %d (%s)" % (new, found[-1] if found else "none"),
-        "plugin [error] lines: %d; row 1 on the same route with the plugin on: %s" % (
-            len(errors), "PASS" if sse_ok else "FAIL"),
+    found = USAGE_LOG.findall(kong_log())
+    return reply, len(found) - before, found[-1] if found else "none"
+
+
+def row_08(sse_ok):
+    ok, details = sse_ok, []
+    for name, headers in SPLITS:
+        reply, new, last = logged_stream(CHAT, headers)
+        ok = ok and reply.status == 200 and reply.rec is not None and new == 1
+        details.append("%s: Kong log lines for this one stream: %d (%s)" % (name, new, last))
+    errors = [x for x in kong_log().splitlines() if "s-k1-hello" in x and "[error]" in x]
+    details.append("plugin [error] lines: %d; row 1 on the same route with the plugin on: %s" % (
+        len(errors), "PASS" if sse_ok else "FAIL"))
+    return ok, details
+
+
+def wrong_limits(reply):
+    return [
+        "%s=%s" % (header, reply.headers.get(header, "missing"))
+        for header, value in RATE_LIMITS.items()
+        if reply.headers.get(header) != value
     ]
 
 
@@ -443,11 +524,7 @@ def row_09():
     ok, details = True, []
     for name, body in (("streamed", answer_body()), ("non-streamed", plain_body())):
         reply = send(CHAT, body)
-        wrong = [
-            "%s=%s" % (header, reply.headers.get(header, "missing"))
-            for header, value in RATE_LIMITS.items()
-            if reply.headers.get(header) != value
-        ]
+        wrong = wrong_limits(reply)
         ok = ok and reply.status == 200 and reply.rec is not None and not wrong
         details.append("%s: status=%s %d of 6 headers as sent%s" % (
             name, reply.status, 6 - len(wrong), "; " + ", ".join(wrong) if wrong else ""))
@@ -469,12 +546,11 @@ def row_10():
 
 
 def row_11():
-    path = ("usage", "prompt_tokens_details", "cache_write_tokens")
     stream = send(CHAT, answer_body())
     usage = usage_events(stream)
-    streamed = dig(usage, 0, *path)
+    streamed = dig(usage, 0, *CACHE_PATH)
     plain = send(CHAT, plain_body())
-    single = dig(as_json(plain.raw), *path)
+    single = dig(as_json(plain.raw), *CACHE_PATH)
     model = plain.headers.get("X-Kong-LLM-Model")
     ok = (stream.status == 200 and plain.status == 200 and plain.rec is not None
           and streamed == CACHE_WRITE_STREAM and single == CACHE_WRITE_JSON and model is not None)
@@ -508,7 +584,7 @@ def row_13():
     for name, file in (("kong.yml", MAIN_CONFIG), ("defaults variant", TMP + "/defaults.yml")):
         with open(file, encoding="utf-8") as handle:
             text = handle.read()
-        reference = "{vault://env/s-k1-auth-header}" in text
+        reference = VAULT_REF in text
         leaked = AUTH.split()[-1] in text
         ok = ok and reference and not leaked
         details.append("%s: holds the vault reference: %s; holds the value: %s" % (
@@ -541,11 +617,14 @@ def row_14():
             route_type, case, reply.status,
             show(seen) if reply.rec else "stub not called",
             reply.raw[:160].decode(errors="replace").strip()))
+    reply = large_embed("text-embedding-3-large")
+    details.append("preserve, model different, %d bytes: status=%s stub model=%s" % (
+        LARGE, reply.status, seen_model(reply)))
     return ok, details
 
 
-def routes_loaded():
-    for route in (CHAT, EMBED):
+def routes_loaded(*routes):
+    for route in routes:
         reply = send(route, {"probe": 1})
         if reply.status == 404 and b"no Route matched" in reply.raw:
             sys.exit("Kong has no route %s" % route)
@@ -553,7 +632,7 @@ def routes_loaded():
 
 def defaults_phase():
     # Without upstream_url Kong calls api.openai.com:OPENAI_TEST_PORT, which is the stub here.
-    routes_loaded()
+    routes_loaded(CHAT, EMBED)
     reached = send(EMBED, EMBED_BODY).rec or send(CHAT, answer_body()).rec
     if not reached:
         sys.exit("no call reached the stub as api.openai.com: the test hook did not work")
@@ -566,19 +645,21 @@ def defaults_phase():
     results = []
     for size in SIZES:
         passed, line = try_chat_size(size)
-        results.append((size, passed))
+        results.append(passed)
         row7.append("no setting, " + line)
-    first_fail = next((size for size, passed in results if not passed), None)
-    largest = max(
-        (size for size, passed in results
-         if passed and (first_fail is None or size < first_fail)), default=None)
-    row7.append("no setting, observed edge: largest that passes=%s first that fails=%s" % (
-        largest, first_fail))
+    for size in EDGE_SIZES:
+        data, _ = chat_sized(size)
+        seen = []
+        for headers_first in (False, True):
+            count = Counter(raw_post(data, headers_first) for _ in range(EDGE_TRIES))
+            seen.append(", ".join("%s x%d" % pair for pair in sorted(count.items())))
+        row7.append("no setting, %d bytes, %d tries each: headers and body in one write: status "
+                    "%s; headers first: status %s" % (size, EDGE_TRIES, *seen))
     saved = {
         "row1": sse_check()[1],
         "row6": row_06(),
         "row7": row7,
-        "small_ok": results[0] == (SIZES[0], True),
+        "small_ok": results[0],
     }
     with open(TMP + "/defaults.json", "w", encoding="utf-8") as handle:
         json.dump(saved, handle)
@@ -606,7 +687,7 @@ QUESTIONS = [
 
 
 def main_phase():
-    routes_loaded()
+    routes_loaded(CHAT, EMBED)
     first = row_01()
     results = [
         first, row_02(), row_03(), row_04(), row_05(),
@@ -619,9 +700,77 @@ def main_phase():
             print("  detail: " + line)
 
 
+def fallback_lines(route, key_storage):
+    """One chat fallback of the third start. Detail only: no row depends on it."""
+    stream, used, _ = logged_stream(route)
+    _, used_split, _ = logged_stream(route, SPLITS[1][1])
+    plain = send(route, plain_body())
+    sent = stream.rec["sent"] if stream.rec else []
+    usage = usage_events(stream)
+    keyed = all(dig(r.rec, "headers", "authorization") == AUTH for r in (stream, plain))
+    lines = [
+        "status: streamed %s, non-streamed %s" % (stream.status, plain.status),
+        "raw body bytes equal at the stub: streamed %s, non-streamed %s" % (
+            yes(stream.got_raw == json.dumps(answer_body()).encode()),
+            yes(plain.got_raw == json.dumps(plain_body()).encode())),
+        "SSE first_to_last=%.2fs needed>=%.2fs unbuffered: %s" % (
+            spread(stream), NEED_S, yes(spread(stream) >= NEED_S)),
+        "data payloads equal the stub's: %s (%d of %d); usage chunk back once: %s" % (
+            yes(bool(sent) and stream.payloads == sent), len(stream.payloads), len(sent),
+            yes(len(usage) == 1 and dig(usage[0], "choices") == [])),
+        "s-k1-hello usage log lines per stream: %d with the whole usage line, %d with it cut in "
+        "two by the stub" % (used, used_split),
+        "x-ratelimit headers as sent: streamed %d of 6, non-streamed %d of 6" % (
+            6 - len(wrong_limits(stream)), 6 - len(wrong_limits(plain))),
+        "cache_write_tokens: streamed %s (stub %d), non-streamed %s (stub %d)" % (
+            show(dig(usage, 0, *CACHE_PATH)), CACHE_WRITE_STREAM,
+            show(dig(as_json(plain.raw), *CACHE_PATH)), CACHE_WRITE_JSON),
+        "the stub got the run's key in place of the caller's header: %s; %s" % (
+            yes(keyed), key_storage),
+    ]
+    hi = {"messages": [{"role": "user", "content": "hi"}]}
+    for case, body in (
+        ("no model", hi),
+        ("model gpt-6-luna", dict(hi, model="gpt-6-luna")),
+        ("model gpt-6-luna, %d bytes" % LARGE, chat_sized(LARGE, "gpt-6-luna")[0]),
+    ):
+        reply = send(route, body)
+        line = "%s: status=%s stub model=%s" % (case, reply.status, seen_model(reply))
+        if reply.status != 200:
+            line += " message=%s" % json.dumps(error_of(reply))
+        lines.append(line)
+    return lines
+
+
+def fallback_phase():
+    routes_loaded(D4_CHAT, PRESERVE_CHAT)
+    rendered = subprocess.run(
+        ["docker", "exec", KONG, "cat", "/tmp/kong.yml"], capture_output=True, text=True, check=True
+    ).stdout
+    template_file = os.path.join(os.path.dirname(MAIN_CONFIG), "kong-fallback.yml")
+    with open(template_file, encoding="utf-8") as handle:
+        template = handle.read()
+    value = AUTH.split()[-1]
+    fallbacks = (
+        ("(a)", D4_CHAT, "the config file in git holds the value: %s; the rendered /tmp/kong.yml "
+         "in the container holds it in clear text: %s" % (
+             yes(value in template), yes(value in rendered))),
+        ("(b)", PRESERVE_CHAT, "header_value in the rendered config is the vault reference, not "
+         "the value: %s" % yes(re.findall(r'header_value: "(.*)"', rendered) == [VAULT_REF])),
+    )
+    print("chat route fallbacks, third Kong start (detail only, they decide no row):")
+    print("  detail: (a) is D4, a plain service with request-transformer on %s; (b) is ai-proxy "
+          "with route_type preserve and the vault key on %s" % (D4_CHAT, PRESERVE_CHAT))
+    for tag, route, key_storage in fallbacks:
+        for line in fallback_lines(route, key_storage):
+            print("  detail: %s %s" % (tag, line))
+
+
 SAVED = {}
 if PHASE == "defaults":
     defaults_phase()
+elif PHASE == "fallback":
+    fallback_phase()
 else:
     with open(TMP + "/defaults.json", encoding="utf-8") as saved_file:
         SAVED = json.load(saved_file)
@@ -641,5 +790,14 @@ docker rm -f "$KONG" >/dev/null
 
 start_kong "$HERE/kong.yml" -e KONG_NGINX_HTTP_CLIENT_BODY_BUFFER_SIZE=1m
 run_checks main
+docker rm -f "$KONG" >/dev/null
+
+# The chat route fallbacks. request-transformer cannot read the vault, so the container writes the
+# key into its own copy of the config at start (D4).
+# shellcheck disable=SC2016  # the variable expands in the container
+CONTAINER_CMD='sed "s|__S_K1_AUTH_HEADER__|$S_K1_AUTH_HEADER|" /opt/kong.yml >/tmp/kong.yml &&
+  KONG_DECLARATIVE_CONFIG=/tmp/kong.yml exec /docker-entrypoint.sh kong docker-start'
+start_kong "$HERE/kong-fallback.yml" -e KONG_NGINX_HTTP_CLIENT_BODY_BUFFER_SIZE=1m
+run_checks fallback
 
 COMPLETED=1
