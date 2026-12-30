@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator, Iterator, Sequence
+from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
+from pydantic import SecretStr
 
-from tests.conftest import require_service
+from src.config import Settings
+from tests.conftest import TEST_VALKEY_URL, require_service
 from tests.helpers.kafka_control import KafkaControlError, kafka_off, kafka_state
 from tests.integration.rls_support import World, seed_world
 from tests.integration.test_v3_schema import conn, database
 from tests.test_migrations import new_database
+
+if TYPE_CHECKING:
+    from valkey.asyncio import Valkey
 
 # Imported so that the schema and RLS tests share them without per-module imports.
 __all__ = ["conn", "database", "new_database"]
@@ -73,3 +79,25 @@ def kafka_stopped() -> Iterator[None]:
 @pytest.fixture
 async def world(conn: asyncpg.Connection, database: str) -> AsyncIterator[World]:
     yield await seed_world(conn, database)
+
+
+@pytest.fixture
+async def valkey() -> AsyncIterator[Valkey]:
+    """A client of the real Valkey. The cache swallows errors, so a dead one must fail here."""
+    require_service("Valkey", bool(TEST_VALKEY_URL), "VALKEY_URL is not set")
+    from valkey.exceptions import ValkeyError
+
+    from src.cache.valkey import build_valkey
+
+    settings = Settings(_env_file=None).model_copy(  # type: ignore[call-arg]
+        update={"valkey_url": SecretStr(TEST_VALKEY_URL)}
+    )
+    client = build_valkey(settings, socket_timeout_s=1.0)
+    try:
+        try:
+            await client.ping()
+        except ValkeyError as exc:
+            require_service("Valkey", False, type(exc).__name__)
+        yield client
+    finally:
+        await client.aclose()

@@ -136,14 +136,6 @@ COLUMNS: dict[str, dict[str, str]] = {
         "request_hash": "text",
         "expires_at": TS,
     },
-    "answer_cache": {
-        "tenant_id": "uuid",
-        "cache_key": "text",
-        "answer": "text",
-        "citations": "jsonb",
-        "source_document_ids": "uuid[]",
-        "expires_at": TS,
-    },
     "ingest_jobs": {
         "tenant_id": "uuid",
         "id": "uuid",
@@ -262,7 +254,6 @@ UNIQUE_KEYS = {
     "conversations": {"PK (tenant_id, id)"},
     "messages": {"PK (tenant_id, id)"},
     "turn_events": {"PK (tenant_id, turn_id, seq)"},
-    "answer_cache": {"PK (tenant_id, cache_key)"},
     "ingest_jobs": {"PK (tenant_id, id)"},
     "outbox": {"PK (tenant_id, id)"},
     "quarantine_items": {"PK (tenant_id, id)"},
@@ -548,7 +539,7 @@ def test_all_tables_exist(new_database: Callable[[], str]) -> None:  # noqa: F81
     for line in found:
         table, column, column_type = line.split("|")
         columns.setdefault(table, {})[column] = column_type
-    assert len(COLUMNS) == 19
+    assert len(COLUMNS) == 18
     assert set(columns) == set(COLUMNS) | V2_TABLES
     for table, expected in COLUMNS.items():
         assert columns[table] == expected, table
@@ -556,9 +547,12 @@ def test_all_tables_exist(new_database: Callable[[], str]) -> None:  # noqa: F81
     assert _scalars_sync(
         database, "SELECT concat_ws('|', gen, model_id, dim, status) FROM embedding_generations"
     ) == ["1|voyage-4|1024|active"]
-    assert _scalars_sync(
-        database, "SELECT relname FROM pg_class WHERE relpersistence = 'u' AND relkind = 'r'"
-    ) == ["answer_cache"]
+    assert (
+        _scalars_sync(
+            database, "SELECT relname FROM pg_class WHERE relpersistence = 'u' AND relkind = 'r'"
+        )
+        == []
+    )
     # Ids are app-generated UUIDv7: no v3 column defaults to a random v4.
     assert (
         _scalars_sync(

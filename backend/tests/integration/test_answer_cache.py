@@ -1,13 +1,14 @@
-"""The Postgres answer cache, run as a real fa_app login so RLS and grants apply (arch 12.6)."""
+"""The Valkey answer cache (arch 04 4.13, 12.6); the re-read runs as a real fa_app login."""
 
 from __future__ import annotations
 
+import re
 import traceback
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import asyncpg
 import pytest
@@ -23,6 +24,9 @@ from src.db.session import build_engine
 from tests.integration.rls_support import World, password
 from tests.integration.test_v3_schema import CLOSED, _insert, _row
 from tests.test_migrations import _admin_url
+
+if TYPE_CHECKING:
+    from valkey.asyncio import Valkey
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("postgres_available")]
 
@@ -88,7 +92,8 @@ async def _key(conn: asyncpg.Connection, ids: dict[str, uuid.UUID]) -> str:
 
 
 async def _store(
-    session: AsyncSession,
+    client: Valkey,
+    tenant_id: uuid.UUID,
     key: str,
     answer: str = "an answer [1]",
     status: str = "complete",
@@ -96,127 +101,85 @@ async def _store(
     ttl_s: int = 86400,
 ) -> None:
     citations = [{"chunk_id": str(chunk_id)} for chunk_id in chunk_ids]
-    await put(session, key, answer, citations, [uuid.UUID(int=7)], status, ttl_s=ttl_s)
+    await put(client, tenant_id, key, answer, citations, [uuid.UUID(int=7)], status, ttl_s=ttl_s)
 
 
-async def _rows(conn: asyncpg.Connection, key: str) -> int:
-    return await conn.fetchval("SELECT count(*) FROM answer_cache WHERE cache_key = $1", key)
+def _name(tenant_id: uuid.UUID, key: str) -> str:
+    """The stored key; the format is a contract (the erasure worker scans by it)."""
+    return f"fa:ac:{tenant_id}:{key}"
 
 
-async def _age(conn: asyncpg.Connection, key: str, seconds: int) -> None:
-    """Move the entry `seconds` closer to expiry: the same as the clock moving on."""
-    await conn.execute(
-        "UPDATE answer_cache SET expires_at = expires_at - make_interval(secs => $1) "
-        "WHERE cache_key = $2",
-        seconds,
-        key,
-    )
-
-
-async def test_ttl_expiry(world: World, conn: asyncpg.Connection, app: Principal) -> None:
+async def test_put_sets_tenant_key_and_ttl(
+    world: World, conn: asyncpg.Connection, valkey: Valkey
+) -> None:
+    tenant, chunk_id = world.a["tenant"], world.a["chunk"]
     key = await _key(conn, world.a)
+    assert re.fullmatch(r"[0-9a-f]{64}", key)
     ttl_s = Settings(_env_file=None).answer_cache_ttl_s  # type: ignore[call-arg]
-    chunk_id = world.a["chunk"]
-    async with app(world.a) as session:
-        await _store(session, key, chunk_ids=(chunk_id, chunk_id), ttl_s=ttl_s)
-    async with app(world.a) as session:
-        hit = await get(session, key)
+    await _store(valkey, tenant, key, chunk_ids=(chunk_id, chunk_id), ttl_s=ttl_s)
+
+    assert 0 < await valkey.ttl(_name(tenant, key)) <= 86400
+    hit = await get(valkey, tenant, key)
     assert hit is not None
     assert hit.answer == "an answer [1]"
     assert hit.citations == [{"chunk_id": str(chunk_id)}] * 2
     assert hit.source_document_ids == [uuid.UUID(int=7)]
     assert hit.chunk_ids == [chunk_id]
 
-    await _age(conn, key, 86400 - 60)
-    async with app(world.a) as session:
-        assert await get(session, key) is not None
-    await _age(conn, key, 61)  # 24 h + 1 s after the put
-    async with app(world.a) as session:
-        assert await get(session, key) is None
-
-
-async def test_expiry_is_on_the_database_clock(
-    world: World, conn: asyncpg.Connection, app: Principal
-) -> None:
-    key = await _key(conn, world.a)
-    async with app(world.a) as session:
-        await _store(session, key, ttl_s=90)
-        left = await session.execute(
-            text(
-                "SELECT extract(epoch FROM expires_at - now()) FROM answer_cache "
-                "WHERE cache_key = :key"
-            ),
-            {"key": key},
-        )
-        assert left.scalar_one() == 90
-        await session.execute(
-            text("UPDATE answer_cache SET expires_at = now() WHERE cache_key = :key"), {"key": key}
-        )
-        assert await get(session, key) is None  # expires_at == now() is already expired
-
 
 async def test_miss_after_new_version(
-    world: World, conn: asyncpg.Connection, app: Principal
+    world: World, conn: asyncpg.Connection, valkey: Valkey
 ) -> None:
-    for bumped in (world.a["tenant"], PUBLIC_TENANT_ID):
-        key = await _key(conn, world.a)
-        async with app(world.a) as session:
-            await _store(session, key)
-        async with app(world.a) as session:
-            assert await get(session, await _key(conn, world.a)) is not None
+    tenant = world.a["tenant"]
+    for bumped in (tenant, PUBLIC_TENANT_ID):
+        await _store(valkey, tenant, await _key(conn, world.a))
+        assert await get(valkey, tenant, await _key(conn, world.a)) is not None
         await conn.execute(
             "UPDATE tenants SET corpus_epoch = corpus_epoch + 1 WHERE id = $1", bumped
         )
-        async with app(world.a) as session:
-            assert await get(session, await _key(conn, world.a)) is None
+        assert await get(valkey, tenant, await _key(conn, world.a)) is None
 
 
 async def test_incomplete_turns_not_cached(
-    world: World, conn: asyncpg.Connection, app: Principal
+    world: World, conn: asyncpg.Connection, valkey: Valkey
 ) -> None:
+    tenant = world.a["tenant"]
     key = await _key(conn, world.a)
     for status in ("failed", "refused", "interrupted"):
-        async with app(world.a) as session:
-            await _store(session, key, status=status)
-        assert await _rows(conn, key) == 0, status
-    async with app(world.a) as session:
-        await _store(session, key)
-    assert await _rows(conn, key) == 1
+        await _store(valkey, tenant, key, status=status)
+        assert await valkey.exists(_name(tenant, key)) == 0, status
+    await _store(valkey, tenant, key)
+    assert await valkey.exists(_name(tenant, key)) == 1
 
 
-async def test_cross_tenant_miss(world: World, conn: asyncpg.Connection, app: Principal) -> None:
+async def test_cross_tenant_miss(world: World, conn: asyncpg.Connection, valkey: Valkey) -> None:
+    a, b = world.a["tenant"], world.b["tenant"]
     key = await _key(conn, world.a)
-    async with app(world.a) as session:
-        await _store(session, key)
-    async with app(world.a) as session:
-        assert await get(session, key) is not None
-    async with app(world.b) as session:
-        assert await get(session, key) is None
+    await _store(valkey, a, key, answer="of A")
+    assert await get(valkey, a, key) is not None
+    assert await get(valkey, b, key) is None
+    await _store(valkey, b, key, answer="of B")
+    hit = await get(valkey, a, key)
+    assert hit is not None and hit.answer == "of A"
 
 
 async def test_put_replaces_the_entry(
-    world: World, conn: asyncpg.Connection, app: Principal
+    world: World, conn: asyncpg.Connection, valkey: Valkey
 ) -> None:
+    tenant = world.a["tenant"]
     key = await _key(conn, world.a)
-    async with app(world.a) as session:
-        await _store(session, key, answer="first")
-    await _age(conn, key, 2 * 86400)
-    async with app(world.a) as session:
-        await _store(session, key, answer="second", chunk_ids=(world.a["chunk"],))
-    async with app(world.a) as session:
-        hit = await get(session, key)
+    await _store(valkey, tenant, key, answer="first")
+    await _store(valkey, tenant, key, answer="second", chunk_ids=(world.a["chunk"],))
+    hit = await get(valkey, tenant, key)
     assert hit is not None
     assert (hit.answer, hit.chunk_ids) == ("second", [world.a["chunk"]])
-    assert await _rows(conn, key) == 1
 
 
-async def test_put_refuses_citations_without_a_chunk_id(
-    world: World, conn: asyncpg.Connection, app: Principal
-) -> None:
-    async with app(world.a) as session:
-        with pytest.raises(KeyError):
-            await put(session, "k", "a", [{"title": "t"}], [], "complete", ttl_s=60)
-    assert await _rows(conn, "k") == 0
+async def test_put_refuses_citations_without_a_chunk_id(world: World, valkey: Valkey) -> None:
+    tenant = world.a["tenant"]
+    with pytest.raises(KeyError):
+        await put(valkey, tenant, "k", "a", [{"title": "t"}], [], "complete", ttl_s=60)
+    assert await valkey.exists(_name(tenant, "k")) == 0
 
 
 async def test_database_errors_do_not_hold_bound_values(database: str) -> None:
@@ -234,9 +197,12 @@ async def test_database_errors_do_not_hold_bound_values(database: str) -> None:
     answer = "a secret answer"  # not inline below: a traceback quotes its source lines
     try:
         async with sessions() as session:
-            # No principal settings, so the insert fails with the answer among its parameters.
+            # No principal settings, so the query fails with the answer among its parameters.
             with pytest.raises(DBAPIError, match="app.tenant_id") as raised:
-                await put(session, "k", answer, [], [], "complete", ttl_s=60)
+                await session.execute(
+                    text("SELECT current_setting('app.tenant_id'), CAST(:answer AS text)"),
+                    {"answer": answer},
+                )
     finally:
         await sessions.kw["bind"].dispose()
     assert answer not in "".join(traceback.format_exception(raised.value))

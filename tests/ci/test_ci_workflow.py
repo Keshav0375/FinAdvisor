@@ -208,6 +208,12 @@ class WorkflowPolicyTest(unittest.TestCase):
         self.assertNotRegex(ALL, r"(?m)^  changes:")
         self.assertNotIn("needs.changes", ALL)
 
+    def test_valkey_image_is_digest_pinned_and_matches_compose(self) -> None:
+        pattern = r"image: (valkey/valkey:[\w.-]+@sha256:[0-9a-f]{64})"
+        compose = re.findall(pattern, (ROOT / "docker-compose.yml").read_text())
+        self.assertEqual(len(compose), 1)
+        self.assertEqual(re.findall(pattern, job_block("backend-integration")), compose)
+
 
 if __name__ == "__main__":
     unittest.main()
