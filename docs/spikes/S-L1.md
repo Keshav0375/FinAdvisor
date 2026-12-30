@@ -169,7 +169,7 @@ Run from `backend/`. Sample for each model: 1 warm-up, 20 measured calls and 1 c
 - Quote rule (ASSUMPTION): a quote counts when it is a substring of the cited passage after whitespace and case are normalized.
 - The `x-ratelimit-limit-*` headers are read as per-minute values (ASSUMPTION).
 - The Build tier passes the rate tier row on tokens, but its $500 monthly cap is too small for L1 (arch 12.15).
-- Run the scripts against the spike Kong with `env -u KONG_LLM_API_KEY`: the chat routes drop `apikey`, the embeddings route would pass it upstream.
-- Live run: `OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live`, then `env -u KONG_LLM_API_KEY poetry run python scripts/spikes/s_l1.py --live --out ../docs/spikes/S-L1.md`.
+- The spike Kong asks for no `apikey`, and all four routes drop it before the upstream.
+- Live run: `OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live`, then `env -u KONG_LLM_API_KEY poetry run python scripts/spikes/s_l1.py --live --out ../docs/spikes/S-L1.md`, then `bash scripts/spikes/s_k1/up.sh down`: until then any local process can spend the key.
 
 Addendum S-L1 (2026-12-30): for ADR-057, not measured (stub, no OpenAI key). The arch defaults stand and the live run is open.

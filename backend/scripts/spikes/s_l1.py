@@ -2,7 +2,8 @@
 
 Run from backend/, with the spike Kong up (bash scripts/spikes/s_k1/up.sh stub):
   poetry run python scripts/spikes/s_l1.py --out ../docs/spikes/S-L1.md
-With a key: OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live, then add --live.
+With a key: OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live, then add --live, then
+bash scripts/spikes/s_k1/up.sh down.
 Env: KONG_LLM_BASE_URL (default BASE_URL), KONG_LLM_API_KEY (sent as `apikey` when set).
 s_e1.py takes the client, price, budget and note helpers from here.
 """
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict
 
 UNMEASURED = "UNVERIFIED (stub, no OpenAI key)"
 STUB_REPLY_ID = "chatcmpl-stub"
+NOT_THE_STUB = "no --live, but the reply is not from the stub (live Kong?); nothing was written"
 BASE_URL = "http://127.0.0.1:8100/llm"
 TERRA, LUNA, EMBED_MODEL = "gpt-6.1-terra", "gpt-6-luna", "text-embedding-3-small"
 MAX_OUTPUT_TOKENS = 1200
@@ -100,6 +102,7 @@ def make_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.Asyn
         headers={"apikey": key} if key else {},
         timeout=TIMEOUT_S,
         transport=transport,
+        trust_env=False,  # a proxy would read the apikey and the prompts, and skew the times
     )
 
 
@@ -297,6 +300,8 @@ def summarize(results: list[AnswerResult]) -> dict[str, Any]:
         "calls": len(results),
         "ok": len(ok),
         "valid": valid,
+        "sentence_samples": len(sentence),
+        "speed_samples": len(speed),
         "ttft_p50_ms": _pct(ttft, 50),
         "ttft_p95_ms": _pct(ttft, 95),
         "sentence_p50_ms": _pct(sentence, 50),
@@ -375,12 +380,20 @@ def render_note(
     return "\n\n".join(blocks) + "\n"
 
 
+def _out_path(value: str) -> Path:
+    # Checked while parsing: a bad path found after the calls loses all the paid data.
+    path = Path(value)
+    if path.is_dir() or not path.parent.is_dir():
+        raise argparse.ArgumentTypeError(f"not a file in an existing folder: {value}")
+    return path
+
+
 def arg_parser(description: str, budget_usd: float) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--live", action="store_true", help="Kong calls OpenAI: paid")
     parser.add_argument("--n", type=int, default=20, help="measured calls")
     parser.add_argument("--budget-usd", type=float, default=budget_usd)
-    parser.add_argument("--out", type=Path, help="write the note here, else to stdout")
+    parser.add_argument("--out", type=_out_path, help="write the note here, else to stdout")
     return parser
 
 
@@ -425,6 +438,8 @@ async def _run_model(
         budget.charge(cost_usd(model, result.usage, estimate, MAX_OUTPUT_TOKENS))
         if live and result.reply_id == STUB_REPLY_ID:
             raise SystemExit("--live reached the stub; nothing was written")
+        if not live and result.status == 200 and result.reply_id != STUB_REPLY_ID:
+            raise SystemExit(NOT_THE_STUB)
         return result
 
     warm_up = await call(answerable[0])
@@ -450,8 +465,11 @@ def _header_max(results: list[AnswerResult], name: str) -> int | None:
 
 def _rows(terra: ModelRun, luna: ModelRun) -> list[Row]:
     s = summarize(terra.measured)
-    complete = s["ok"] == s["calls"]
     ok = f"ok={s['ok']}/{s['calls']}"
+    # A call without a sample (refusal, no usage) must not leave a PASS on the few that have one.
+    complete = s["ok"] == s["calls"] == s["sentence_samples"]
+    all_speeds = s["ok"] == s["calls"] == s["speed_samples"]
+    sentences = f"{ok}, sentences={s['sentence_samples']}/{s['calls']}"
     ttft = (s["ttft_p50_ms"], s["ttft_p95_ms"])
     sentence = (s["sentence_p50_ms"], s["sentence_p95_ms"])
     speed, full = s["tok_s_p50"], s["full_answer_s"]
@@ -473,28 +491,28 @@ def _rows(terra: ModelRun, luna: ModelRun) -> list[Row]:
         Row(
             "terra first content delta",
             "p50 <= 700 ms, p95 <= 1800 ms (UNCONFIRMED budget)",
-            f"p50 {_fmt(ttft[0], 'ms')}, p95 {_fmt(ttft[1], 'ms')}, {ok}",
+            f"p50 {_fmt(ttft[0], 'ms')}, p95 {_fmt(ttft[1], 'ms')}, {sentences}",
             complete and _within(ttft[0], 700) and _within(ttft[1], 1800),
             shorter,
         ),
         Row(
             "first sentence after first delta",
             "p50 <= 350 ms, p95 <= 700 ms (to measure again)",
-            f"p50 {_fmt(sentence[0], 'ms')}, p95 {_fmt(sentence[1], 'ms')}, {ok}",
+            f"p50 {_fmt(sentence[0], 'ms')}, p95 {_fmt(sentence[1], 'ms')}, {sentences}",
             complete and _within(sentence[0], 350) and _within(sentence[1], 700),
             shorter,
         ),
         Row(
             "terra output rate",
             "p50 >= about 124 tok/s for 800 tokens (ESTIMATE)",
-            f"p50 {_fmt(speed, 'tok/s')}, {ok}",
-            complete and speed is not None and speed >= 124,
+            f"p50 {_fmt(speed, 'tok/s')}, {ok}, speed samples={s['speed_samples']}/{s['calls']}",
+            all_speeds and speed is not None and speed >= 124,
             cut,
         ),
         Row(
             "terra full answer",
             "0.5 s + full call p95 < 8 s",
-            f"{_fmt(full, 's', '.2f')} (0.5 s + full call p95), {ok}",
+            f"{_fmt(full, 's', '.2f')} (0.5 s + full call p95), {sentences}",
             complete and full is not None and full < 8,
             cut,
         ),
@@ -600,11 +618,11 @@ def _note(terra: ModelRun, luna: ModelRun, n: int, live: bool, argv: list[str]) 
         "The `x-ratelimit-limit-*` headers are read as per-minute values (ASSUMPTION).",
         "The Build tier passes the rate tier row on tokens, but its $500 monthly cap is too small "
         "for L1 (arch 12.15).",
-        "Run the scripts against the spike Kong with `env -u KONG_LLM_API_KEY`: the chat routes "
-        "drop `apikey`, the embeddings route would pass it upstream.",
+        "The spike Kong asks for no `apikey`, and all four routes drop it before the upstream.",
         "Live run: `OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live`, then "
         "`env -u KONG_LLM_API_KEY poetry run python scripts/spikes/s_l1.py --live "
-        "--out ../docs/spikes/S-L1.md`.",
+        "--out ../docs/spikes/S-L1.md`, then `bash scripts/spikes/s_k1/up.sh down`: until then "
+        "any local process can spend the key.",
     ]
     sample = (
         f"Run from `backend/`. Sample for each model: 1 warm-up, {n} measured calls and 1 call "

@@ -78,6 +78,11 @@ MODE="$1"
 shift # what is left are the extra `docker run` arguments of Kong
 
 remove_all
+# The readiness check below runs inside the container: another listener here would get the calls.
+if (exec 3<>/dev/tcp/127.0.0.1/8100) 2>/dev/null; then
+  echo "up.sh: another process listens on 127.0.0.1:8100; stop it first; nothing was started" >&2
+  exit 1
+fi
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 

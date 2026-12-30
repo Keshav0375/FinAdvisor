@@ -2,7 +2,8 @@
 
 Run from backend/, with the spike Kong up (bash scripts/spikes/s_k1/up.sh stub):
   poetry run python scripts/spikes/s_e1.py --out ../docs/spikes/S-E1.md
-With a key: OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live, then add --live.
+With a key: OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live, then add --live, then
+bash scripts/spikes/s_k1/up.sh down.
 Env: KONG_LLM_BASE_URL, KONG_LLM_API_KEY, as s_l1.py reads them.
 """
 
@@ -273,6 +274,10 @@ async def _run(
             raise SystemExit("--live reached the stub; nothing was written")
         if status != 200:
             raise SystemExit(f"warm-up failed: /llm/aux status {status}")
+        if not args.live and not (
+            isinstance(reply, dict) and reply.get("id") == s_l1.STUB_REPLY_ID
+        ):
+            raise SystemExit(s_l1.NOT_THE_STUB)
         limit = headers.get("x-ratelimit-limit-tokens", "")
 
         async def embed(text: str) -> tuple[int, int, float]:
@@ -389,11 +394,11 @@ def _note(run: Run, args: argparse.Namespace, argv: list[str]) -> str:
         "1,000,000 (ASSUMPTION).",
         "Score stability uses the first `--n` valid replies of the failure run; the input is the "
         "same in every call.",
-        "Run the scripts against the spike Kong with `env -u KONG_LLM_API_KEY`: the chat routes "
-        "drop `apikey`, the embeddings route would pass it upstream.",
+        "The spike Kong asks for no `apikey`, and all four routes drop it before the upstream.",
         "Live run: `OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live`, then "
         "`env -u KONG_LLM_API_KEY poetry run python scripts/spikes/s_e1.py --live "
-        "--out ../docs/spikes/S-E1.md`.",
+        "--out ../docs/spikes/S-E1.md`, then `bash scripts/spikes/s_k1/up.sh down`: until then "
+        "any local process can spend the key.",
     ]
     sample = (
         f"Run from `backend/`. Sample: 1 rerank warm-up, 1 embedding warm-up, {args.n} embedding "

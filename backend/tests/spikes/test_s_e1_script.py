@@ -298,3 +298,49 @@ def test_main_aborts(tmp_path: Path) -> None:
         spike.main(["--out", str(out)], transport)
     assert "401" in str(raised.value) and "secret-body" not in str(raised.value)
     assert not out.exists()
+
+
+def test_no_live_flag_refuses_a_real_upstream(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return _good(list(range(30)))
+
+    out = tmp_path / "S-E1.md"
+    with pytest.raises(SystemExit):
+        spike.main(["--out", str(out)], httpx.MockTransport(handler))
+    assert sent == ["/llm/aux"] and not out.exists()
+
+
+def test_bad_out_path_sends_nothing(tmp_path: Path) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return _good(list(range(30)))
+
+    out = tmp_path / "missing" / "S-E1.md"
+    with pytest.raises(SystemExit):
+        args = ["--live", "--n", "1", "--rerank-n", "1", "--out", str(out)]
+        spike.main(args, httpx.MockTransport(handler))
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("row", "ms", "failures", "passed"),
+    [
+        ("embedding query", 350.0, 0, True),
+        ("embedding query", 350.1, 0, False),
+        ("embedding query", 350.0, 1, False),  # a dropped call cannot improve the p95
+        # "< 700 ms" is strict.
+        ("rerank 15 latency", 699.9, 0, True),
+        ("rerank 15 latency", 700.0, 0, False),
+        ("rerank 30 latency", 699.9, 0, True),
+        ("rerank 30 latency", 700.0, 0, False),
+    ],
+)
+def test_row_limits(row: str, ms: float, failures: int, passed: bool) -> None:
+    stats = spike.RerankStats(calls=1, latencies_ms=[ms])
+    run = spike.Run([ms], failures, [1024], {15: stats, 30: stats})
+    assert {r.name: r.passed for r in spike._rows(run, 1, None)}[row] is passed

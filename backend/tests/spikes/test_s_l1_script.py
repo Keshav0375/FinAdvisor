@@ -118,6 +118,7 @@ async def test_client_url_and_headers(monkeypatch: pytest.MonkeyPatch, key: str 
         return _sse(VALID)
 
     async with spike.make_client(httpx.MockTransport(handler)) as client:
+        assert client.trust_env is False  # no proxy from the environment
         for route in ("answer", "degrade"):
             body = spike.build_answer_body(spike.TERRA, "p", PASSAGES, "q")
             await spike.measure_answer(client, route, body, SOURCES)
@@ -296,3 +297,103 @@ def test_live_refuses_stub_and_failed_warm_up(tmp_path: Path) -> None:
         spike.main(args, failing)
     assert "401" in str(raised.value) and "secret-body" not in str(raised.value)
     assert not out.exists()
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_live_flag_must_match_the_upstream(tmp_path: Path, live: bool) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return _sse(VALID, "chatcmpl-stub" if live else "chatcmpl-x")
+
+    out = tmp_path / "S-L1.md"
+    args = ["--live"] if live else []
+    with pytest.raises(SystemExit):
+        spike.main([*args, "--n", "2", "--out", str(out)], httpx.MockTransport(handler))
+    assert len(sent) == 1 and not out.exists()
+
+
+@pytest.mark.parametrize("out", ["missing/note.md", "."])
+def test_bad_out_path_sends_nothing(tmp_path: Path, out: str) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return _sse(VALID)
+
+    with pytest.raises(SystemExit):
+        spike.main(["--live", "--out", str(tmp_path / out)], httpx.MockTransport(handler))
+    assert sent == []
+
+
+def _call(
+    *,
+    ttft_s: float = 0.5,
+    sentence_s: float | None = 0.1,
+    total_s: float = 1.5,
+    tokens: int | None = 124,
+    content: str = VALID,
+    tier: int = 1_000_000,
+) -> spike.AnswerResult:
+    usage = {} if tokens is None else {"completion_tokens": tokens}
+    headers = {"x-ratelimit-limit-tokens": str(tier)}
+    return spike.AnswerResult(
+        200, ttft_s, sentence_s, total_s, content, "", "stop", usage, headers, "x", SOURCES
+    )
+
+
+def _model_run(measured: list[spike.AnswerResult]) -> spike.ModelRun:
+    return spike.ModelRun(measured[0], measured, measured[0])
+
+
+SENTENCE = "first sentence after first delta"
+
+
+# Of 21 calls, 19 are `most` and 2 are `slow`: p50 is the value of `most`, p95 that of `slow`.
+@pytest.mark.parametrize(
+    ("row", "most", "slow", "luna", "passed"),
+    [
+        ("terra first content delta", {"ttft_s": 0.7}, {"ttft_s": 1.8}, {}, True),
+        ("terra first content delta", {"ttft_s": 0.701}, {"ttft_s": 1.8}, {}, False),
+        ("terra first content delta", {"ttft_s": 0.7}, {"ttft_s": 1.801}, {}, False),
+        (SENTENCE, {"sentence_s": 0.35}, {"sentence_s": 0.7}, {}, True),
+        (SENTENCE, {"sentence_s": 0.351}, {"sentence_s": 0.7}, {}, False),
+        (SENTENCE, {"sentence_s": 0.35}, {"sentence_s": 0.701}, {}, False),
+        ("terra output rate", {"tokens": 124}, {"tokens": 124}, {}, True),
+        ("terra output rate", {"tokens": 123}, {"tokens": 123}, {}, False),
+        # "< 8 s" is strict: 0.5 + 7.5 is already too slow.
+        ("terra full answer", {"total_s": 7.49}, {"total_s": 7.49}, {}, True),
+        ("terra full answer", {"total_s": 7.5}, {"total_s": 7.5}, {}, False),
+        ("rate tier", {"tier": 410_000}, {"tier": 410_000}, {"tier": 550_000}, True),
+        ("rate tier", {"tier": 409_999}, {"tier": 409_999}, {"tier": 550_000}, False),
+        ("rate tier", {"tier": 410_000}, {"tier": 410_000}, {"tier": 549_999}, False),
+        ("strict-schema streaming", {}, {}, {}, True),
+        ("strict-schema streaming", {}, {"content": "{}"}, {}, False),
+        ("strict-schema streaming", {}, {}, {"content": "{}"}, False),
+    ],
+)
+def test_row_limits(
+    row: str, most: dict[str, Any], slow: dict[str, Any], luna: dict[str, Any], passed: bool
+) -> None:
+    terra = _model_run([_call(**most)] * 19 + [_call(**slow)] * 2)
+    rows = spike._rows(terra, _model_run([_call(**luna)]))
+    assert {r.name: r.passed for r in rows}[row] is passed
+
+
+def test_terra_rows_need_a_sample_from_every_call() -> None:
+    refusal = _call(sentence_s=None, content='{"sufficient": false, "sentences": []}')
+    luna = _model_run([_call()])
+
+    rows = {r.name: r for r in spike._rows(_model_run([_call()] + [refusal] * 19), luna)}
+    for name in (
+        "terra first content delta",
+        "first sentence after first delta",
+        "terra full answer",
+    ):
+        assert not rows[name].passed, name
+        assert "sentences=1/20" in rows[name].result, name
+
+    terra = _model_run([_call()] * 19 + [_call(tokens=None)])
+    rate = {r.name: r for r in spike._rows(terra, luna)}["terra output rate"]
+    assert not rate.passed and "speed samples=19/20" in rate.result

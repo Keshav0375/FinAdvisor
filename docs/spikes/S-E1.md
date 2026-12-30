@@ -100,7 +100,7 @@ Run from `backend/`. Sample: 1 rerank warm-up, 1 embedding warm-up, 20 embedding
 - A hedge run can cost twice as much: add `--hedge-ms 700 --budget-usd 8`.
 - With `--live` the calls are paced below 80% of the tier's tokens per minute, capped at 1,000,000 (ASSUMPTION).
 - Score stability uses the first `--n` valid replies of the failure run; the input is the same in every call.
-- Run the scripts against the spike Kong with `env -u KONG_LLM_API_KEY`: the chat routes drop `apikey`, the embeddings route would pass it upstream.
-- Live run: `OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live`, then `env -u KONG_LLM_API_KEY poetry run python scripts/spikes/s_e1.py --live --out ../docs/spikes/S-E1.md`.
+- The spike Kong asks for no `apikey`, and all four routes drop it before the upstream.
+- Live run: `OPENAI_API_KEY=... bash scripts/spikes/s_k1/up.sh live`, then `env -u KONG_LLM_API_KEY poetry run python scripts/spikes/s_e1.py --live --out ../docs/spikes/S-E1.md`, then `bash scripts/spikes/s_k1/up.sh down`: until then any local process can spend the key.
 
 Addendum S-E1 (2026-12-30): for ADR-056, not measured (stub, no OpenAI key). The arch defaults stand and the live run is open.
