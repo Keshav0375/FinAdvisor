@@ -8,7 +8,7 @@
 # Knobs (env, with defaults):
 #   PG_MAJOR_FILE        file holding the expected major (ci/pg_major)
 #   CHECK_COMPOSE_FILE   compose file whose pgvector image is checked (docker-compose.yml)
-#   CHECK_WORKFLOW_FILE  workflow whose service image is checked (.github/workflows/ci.yml)
+#   CHECK_WORKFLOW_FILE  workflow whose service image is checked (.github/workflows/ci-backend.yml)
 #   PSQL                 psql command (psql)
 # Exit codes: 0 ok, 1 wrong major or image, 2 cannot check (missing file, bad value, psql failed).
 set -euo pipefail
@@ -17,7 +17,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 PG_MAJOR_FILE="${PG_MAJOR_FILE:-ci/pg_major}"
 CHECK_COMPOSE_FILE="${CHECK_COMPOSE_FILE:-docker-compose.yml}"
-CHECK_WORKFLOW_FILE="${CHECK_WORKFLOW_FILE:-.github/workflows/ci.yml}"
+CHECK_WORKFLOW_FILE="${CHECK_WORKFLOW_FILE:-.github/workflows/ci-backend.yml}"
 PSQL="${PSQL:-psql}"
 
 usage_error() { echo "check_pg_major: $*" >&2; exit 2; }

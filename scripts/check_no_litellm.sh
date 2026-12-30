@@ -7,12 +7,12 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # Historical records, this script and its test keep the word on purpose.
 # tests/compose/check_compose.sh asserts that no litellm image is in the compose file.
-# ci.yml runs this script and tests/ci/test_ci_workflow.py asserts that it does, by name.
+# ci-backend.yml runs this script and tests/ci/test_ci_workflow.py asserts that it does, by name.
 ALLOWLIST=(
   'scripts/check_no_litellm.sh'
   'backend/tests/test_check_no_litellm.py'
   'tests/compose/check_compose.sh'
-  '.github/workflows/ci.yml'
+  '.github/workflows/ci-backend.yml'
   'tests/ci/test_ci_workflow.py'
 )
 
