@@ -94,7 +94,7 @@ class WorkflowPolicyTest(unittest.TestCase):
     def test_installs_come_from_lock_files(self) -> None:
         self.assertNotRegex(ALL, r"pip install -e")
         self.assertNotIn("poetry install --no-root", ALL)
-        for name in ("backend-static", "backend-unit", "backend-integration"):
+        for name in ("backend-static", "backend-unit", "backend-integration", "backend-coverage"):
             block = job_block(name)
             self.assertIn("poetry check --lock", block, name)
             self.assertIn("poetry install --with dev --no-interaction", block, name)

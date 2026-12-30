@@ -38,6 +38,17 @@ pytest-cov = "7.1.0"
 confluent-kafka = "2.16.1"
 respx = "0.23.1"
 moto = {version = "5.2.7", extras = ["s3"]}
+diff-cover = "12.1.1"
+
+[tool.coverage.run]
+source = ["src"]
+relative_files = true
+
+[tool.coverage.report]
+# Lines of unit and integration together (ASSUMPTION, arch 14.3); the limit only goes up.
+fail_under = 80
+precision = 2
+include_namespace_packages = true
 
 [build-system]
 requires = ["poetry-core==2.1.2"]
