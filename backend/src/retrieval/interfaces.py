@@ -34,3 +34,5 @@ class RetrievalResult(BaseModel):
 
     passages: list[Passage]
     degraded: bool
+    embed_gen: int | None = None
+    top_similarity: float | None = None  # 1 - smallest cosine distance of the dense leg

@@ -27,7 +27,7 @@ class GateDecision(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     answer: bool
-    reason: Literal["OK", "LOW_CONFIDENCE", "DEGRADED"]
+    reason: Literal["OK", "LOW_CONFIDENCE", "DEGRADED", "retrieval_only"]
     score: float | None
     gap: float | None
 
@@ -86,6 +86,23 @@ def decide(passages: Sequence[Passage], score_min: float, gap_min: float) -> Gat
     )
 
 
-def gate(passages: Sequence[Passage], config: GateConfig | None = None) -> GateDecision:
+def gate(
+    passages: Sequence[Passage],
+    config: GateConfig | None = None,
+    *,
+    similarity: float | None = None,
+    floor: float | None = None,
+) -> GateDecision:
+    """`decide`, but with no rerank score at all the similarity floor rules (arch 12.11)."""
+    if passages and all(p.rerank_score is None for p in passages):
+        if floor is None or similarity is None:
+            return GateDecision(answer=False, reason="retrieval_only", score=None, gap=None)
+        answer = similarity >= floor  # written so that NaN refuses
+        return GateDecision(
+            answer=answer,
+            reason="DEGRADED" if answer else "LOW_CONFIDENCE",
+            score=None,
+            gap=None,
+        )
     config = config or default_config()
     return decide(passages, config.GATE_SCORE_MIN, config.GATE_GAP_MIN)

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
+from uuid import UUID
 
 import structlog
 from sqlalchemy import Row, text
@@ -36,7 +37,7 @@ _ACTIVE_GEN = text(
 # The inner ORDER BY is the distance alone so the HNSW index serves it; ties break outside.
 _DENSE = """dense AS (
   SELECT tenant_id, id, parent_id, version_last_id, section_path, content,
-         row_number() OVER (ORDER BY distance, tenant_id, id) AS r
+         row_number() OVER (ORDER BY distance, tenant_id, id) AS r, distance
   FROM (
     SELECT tenant_id, id, parent_id, version_last_id, section_path, content,
            embedding <=> CAST(CAST(:embedding AS text) AS halfvec) AS distance
@@ -67,6 +68,8 @@ _FTS = """fts AS (
   LIMIT :leg_limit
 )"""
 
+_LEG = "tenant_id, id, parent_id, version_last_id, section_path, content, r"
+
 _MERGE = """, ranked AS (
   SELECT tenant_id, id, parent_id, version_last_id, section_path, content,
          sum(1.0 / (CAST(:rrf_k AS int) + r)) AS rrf
@@ -77,13 +80,28 @@ _MERGE = """, ranked AS (
 )
 SELECT ranked.id AS chunk_id, ranked.version_last_id AS doc_version, ranked.section_path,
        coalesce(parent.content, ranked.content) AS text, ranked.parent_id,
-       CAST(ranked.rrf AS float8) AS rrf
+       CAST(ranked.rrf AS float8) AS rrf, {distance} AS dense_distance
 FROM ranked
 LEFT JOIN (
   SELECT tenant_id, id, content FROM chunks
   WHERE valid_range @> CAST(:as_of AS date) AND upper_inf(system_range)
 ) parent ON parent.tenant_id = ranked.tenant_id AND parent.id = ranked.parent_id
 ORDER BY ranked.rrf DESC, ranked.tenant_id, ranked.id"""
+
+# The chunk predicates stay unaliased inside the subquery. `doc_version` is the version valid on
+# `as_of`, else the passage's own.
+SOURCE_META = """SELECT p.chunk_id, p.passage_version, c.document_id, d.title, d.licence_class,
+       coalesce(v.version_id, p.passage_version) AS doc_version
+FROM unnest(CAST(:chunk_ids AS uuid[]), CAST(:versions AS uuid[])) AS p(chunk_id, passage_version)
+JOIN (
+  SELECT tenant_id, id, version_last_id, document_id FROM chunks
+  WHERE valid_range @> CAST(:as_of AS date) AND upper_inf(system_range)
+) c ON c.id = p.chunk_id AND c.version_last_id = p.passage_version
+JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
+LEFT JOIN document_versions v
+  ON v.tenant_id = c.tenant_id AND v.doc_id = c.document_id
+ AND v.valid_range @> CAST(:as_of AS date) AND upper_inf(v.system_range)
+ AND v.status NOT IN ('ingesting', 'quarantined', 'erased')"""
 
 
 def statement(gen: int, *, dense: bool, any_word: bool = False) -> str:
@@ -92,14 +110,41 @@ def statement(gen: int, *, dense: bool, any_word: bool = False) -> str:
     `gen` is inlined (through int()): a bind parameter would not match the partial HNSW index.
     """
     legs = {"dense": _DENSE, "fts": _FTS} if dense else {"fts": _FTS}
-    union = " UNION ALL ".join(f"SELECT * FROM {name}" for name in legs)
+    union = " UNION ALL ".join(f"SELECT {_LEG} FROM {name}" for name in legs)
     words = _ANY_WORD if any_word else _ALL_WORDS
     ctes = ", ".join(leg.format(gen=int(gen), words=words) for leg in legs.values())
-    return "WITH " + ctes + _MERGE.format(union=union)
+    best = "(SELECT CAST(min(distance) AS float8) FROM dense)"
+    distance = best if dense else "CAST(NULL AS float8)"
+    return "WITH " + ctes + _MERGE.format(union=union, distance=distance)
 
 
 def _sqlstate(exc: DBAPIError) -> str | None:
     return getattr(exc.orig, "sqlstate", None)
+
+
+class SourceMeta(NamedTuple):
+    document_id: UUID
+    title: str
+    licence_class: str
+    doc_version: UUID
+
+
+async def source_meta(
+    session: AsyncSession, passages: Sequence[Passage], as_of: date
+) -> dict[tuple[UUID, UUID], SourceMeta]:
+    """Document fields of the passages, keyed by (chunk_id, passage.doc_version)."""
+    params = {
+        "chunk_ids": [p.chunk_id for p in passages],
+        "versions": [p.doc_version for p in passages],
+        "as_of": as_of,
+    }
+    result = await session.execute(text(SOURCE_META), params)
+    return {
+        (row.chunk_id, row.passage_version): SourceMeta(
+            row.document_id, row.title, row.licence_class, row.doc_version
+        )
+        for row in result
+    }
 
 
 class Retriever:
@@ -117,8 +162,9 @@ class Retriever:
         try:
             [vector] = await self._embedder.embed([query])
             embedding = str(vector)
-        except EmbedUnavailable:
-            log.warning("retrieval_degraded", reason="embed_unavailable")
+        except EmbedUnavailable as exc:
+            # The text is a status or an exception class name only (embeddings.py).
+            log.warning("retrieval_degraded", reason="embed_unavailable", error=str(exc))
         result = await self._session.execute(_ACTIVE_GEN, {"tenant_id": principal.tenant_id})
         gen, model_id = result.one()
         if embedding is not None and model_id != self._settings.embed_model:
@@ -144,8 +190,17 @@ class Retriever:
         if rows is None:
             any_word = embedding is None  # after a dense timeout all words stay
             rows = await self._read(int(gen), params, dense=False, any_word=any_word)
-        passages = [Passage(**row._mapping, retrieval_degraded=degraded) for row in rows]
-        return RetrievalResult(passages=passages, degraded=degraded)
+        passages, distance = [], None
+        for row in rows:
+            data = dict(row._mapping)
+            distance = data.pop("dense_distance")  # Passage is extra="forbid"
+            passages.append(Passage(**data, retrieval_degraded=degraded))
+        return RetrievalResult(
+            passages=passages,
+            degraded=degraded,
+            embed_gen=int(gen),
+            top_similarity=None if distance is None else 1.0 - distance,
+        )
 
     async def _read(
         self, gen: int, params: dict[str, Any], *, dense: bool, any_word: bool = False

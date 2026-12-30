@@ -139,9 +139,11 @@ class Settings(BaseSettings):
     # The gate reads the top1-to-top6 score gap; with fewer passages it refuses reranked questions.
     rerank_top_n: int = _env("RERANK_TOP_N", default=6, ge=6, le=100)
     # Passages sent to the one rerank call, the first in RRF order (arch 12.2).
-    rerank_candidates: int = _env("RERANK_CANDIDATES", default=15, gt=0)
+    rerank_candidates: int = _env("RERANK_CANDIDATES", default=15, ge=6)
     gate_score_min: float | None = _env("GATE_SCORE_MIN", default=None, ge=0, le=1)
     gate_gap_min: float | None = _env("GATE_GAP_MIN", default=None, ge=0, le=1)
+    # Vector similarity an unscored result needs to be answered; unset: passages only.
+    similarity_floor: float | None = _env("SIMILARITY_FLOOR", default=None, ge=-1, le=1)
 
     # Cognito (arch 08 8.2). Set pool id, client id and region together; without them protected
     # routes answer 503. The issuer is derived; the JWKS URL may be overridden.
@@ -194,6 +196,10 @@ class Settings(BaseSettings):
     readiness_cache_ttl_s: float = _env("READINESS_CACHE_TTL_S", default=5.0, gt=0)
     # Seconds a cached answer can be served (arch 12.6).
     answer_cache_ttl_s: int = _env("ANSWER_CACHE_TTL_S", default=86400, gt=0)
+    # Seconds of silence before the event stream sends a ping (arch 06 6.2).
+    sse_ping_s: float = _env("SSE_PING_S", default=15, gt=0)
+    # Seconds one chat turn may take (arch 12.2).
+    turn_deadline_s: float = _env("TURN_DEADLINE_S", default=60, gt=0)
     # Valkey (arch 04 4.13). In prod the URL holds a user and password.
     valkey_url: SecretStr = _env("VALKEY_URL", default=SecretStr("redis://localhost:6379/0"))
 
