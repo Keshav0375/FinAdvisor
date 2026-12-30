@@ -34,8 +34,7 @@ jobs:
       DB_PASSWORD: ci-static-${{ github.run_id }}
       DB_POOL_SIZE: "5"
       DB_STATEMENT_TIMEOUT_MS: "30000"
-      ANTHROPIC_API_KEY: ci-unused-anthropic-key
-      ANTHROPIC_BASE_URL: https://api.anthropic.com
+      KONG_LLM_API_KEY: ci-unused-kong-key
     defaults:
       run:
         working-directory: backend
@@ -93,8 +92,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      ANTHROPIC_API_KEY: ci-unused-anthropic-key
-      ANTHROPIC_BASE_URL: https://api.anthropic.com
+      KONG_LLM_API_KEY: ci-unused-kong-key
     defaults:
       run:
         working-directory: backend
@@ -194,8 +192,7 @@ jobs:
       FA_EVAL_PASSWORD: ci-eval-${{ github.run_id }}-${{ github.run_attempt }}
       DB_POOL_SIZE: "5"
       DB_STATEMENT_TIMEOUT_MS: "30000"
-      ANTHROPIC_API_KEY: ci-unused-anthropic-key
-      ANTHROPIC_BASE_URL: https://api.anthropic.com
+      KONG_LLM_API_KEY: ci-unused-kong-key
       KAFKA_BOOTSTRAP: localhost:9092
       VALKEY_URL: redis://localhost:6379/0
       # An unreachable service or a missing psql/pg_dump fails the run instead of skipping tests.

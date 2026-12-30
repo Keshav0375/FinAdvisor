@@ -123,7 +123,7 @@ class WorkflowPolicyTest(unittest.TestCase):
             "tests/unit/test_import_rules.py",
         ):
             self.assertIn(command, block)
-        self.assertNotIn("LLM_MODEL", block)
+        self.assertNotRegex(block, r"(ANSWER|DEGRADE|AUX|OFFLINE)_MODEL")
 
     def test_unit_job_excludes_integration(self) -> None:
         self.assertIn('pytest -m "not integration"', job_block("backend-unit"))

@@ -25,7 +25,7 @@ TEST_ENV: dict[str, str] = {
     "DB_PASSWORD": "unit-db-pass",
     "DB_POOL_SIZE": "5",
     "DB_STATEMENT_TIMEOUT_MS": "30000",
-    "ANTHROPIC_API_KEY": "unit-anthropic-key",
+    "KONG_LLM_API_KEY": "unit-kong-llm-key",
     # The migrate job sets these on the cluster-wide roles, so the environment wins (compose
     # already created the roles with its values); the fallbacks are test-only.
     **{
@@ -52,7 +52,7 @@ KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "")
 # Test-only: the real Valkey of the integration tests, read before `settings_env` deletes it.
 TEST_VALKEY_URL = os.environ.get("VALKEY_URL", "")
 
-# Tests marked `live` call a real external API (Anthropic); they run only on opt-in.
+# Tests marked `live` call a real external API (OpenAI); they run only on opt-in.
 RUN_LIVE_API_TESTS = os.environ.get("LIVE_API_TESTS", "") == "1"
 
 DB_REQUIRED_KEYS = ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD")

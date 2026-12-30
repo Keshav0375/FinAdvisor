@@ -89,8 +89,8 @@ the answer cache.
 Where the code still differs from the design:
 
 - Embeddings and rerank still call Voyage directly. E2-T8 and E2-T9 move them to OpenAI through Kong.
-- The api does not call Kong yet, and its settings still have Anthropic model ids. E2-T6 adds the
-  gateway code.
+- The gateway code that calls Kong is in `backend/src/llm_gateway/`, but no api route calls it yet;
+  E2-T11 builds it at runtime.
 - Kafka is in the compose stack, but the design has no Kafka runtime.
 
 | Layer | Technology |
@@ -132,8 +132,9 @@ or first dump the data with the old `pgvector/pgvector:0.8.5-pg16` image.
 ## Entrypoints and migrations
 
 Outside compose, the settings come from the environment or from `backend/.env`, not from the `.env` in
-the repo root. Copy `.env.example` to `backend/.env` and fill `DB_*` and `FA_*_PASSWORD` first. `migrate`
-uses the admin login of that file. The api refuses that login, so give it `fa_app`.
+the repo root. Copy `.env.example` to `backend/.env` and fill `DB_*`, `FA_*_PASSWORD` and
+`KONG_LLM_API_KEY` first. `migrate` uses the admin login of that file. The api refuses that login, so
+give it `fa_app`.
 
 ```bash
 cd backend && poetry install --with dev

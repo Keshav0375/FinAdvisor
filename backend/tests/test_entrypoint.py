@@ -81,12 +81,12 @@ def test_invalid_config_logs_field_names_and_types_but_never_values(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     rejected = "replace_me"
-    monkeypatch.setenv("ANTHROPIC_API_KEY", rejected)
+    monkeypatch.setenv("KONG_LLM_API_KEY", rejected)
     monkeypatch.setenv("DB_PORT", "not-a-port-7c1e")
     assert entrypoint.main(["jobs", "migrate"]) == 1
     out = capsys.readouterr().out
     assert "config_invalid" in out
-    assert '"field": "ANTHROPIC_API_KEY"' in out and '"field": "DB_PORT"' in out
+    assert '"field": "KONG_LLM_API_KEY"' in out and '"field": "DB_PORT"' in out
     assert '"type": "value_error"' in out and '"type": "int_parsing"' in out
     assert rejected not in out
     assert "not-a-port-7c1e" not in out
@@ -95,14 +95,13 @@ def test_invalid_config_logs_field_names_and_types_but_never_values(
 def test_config_errors_names_model_level_errors_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LLM_MODEL_JUDGE", "claude-sonnet-5-5")
-    monkeypatch.setenv("LLM_MODEL_ANSWER", "claude-sonnet-5-5")
+    monkeypatch.setenv("LANGFUSE_ENABLED", "true")
     try:
         Settings()
     except ValidationError as exc:
         assert entrypoint.config_errors(exc) == [{"field": "settings", "type": "value_error"}]
     else:
-        pytest.fail("Settings accepted a judge model equal to the answer model")
+        pytest.fail("Settings accepted Langfuse enabled without its keys")
 
 
 def test_migrate_turns_on_the_unversioned_schema_check(monkeypatch: pytest.MonkeyPatch) -> None:

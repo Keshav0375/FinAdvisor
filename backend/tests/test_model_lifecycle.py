@@ -9,15 +9,24 @@ from pathlib import Path
 
 import pytest
 
-from src.config import LIFECYCLE_TABLE, Settings
+from src.config import LIFECYCLE_TABLE, ModelLifecycle, Settings
 from src.model_lifecycle import ModelProblem, check_models, main
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TODAY = date(2026, 11, 1)
 
-RETIRED_ID = "claude-sonnet-4-20250514"
-RETIRING_ID = "claude-sonnet-4-5"
-DEPRECATED_ID = "claude-haiku-4-5"
+# Invented rows, so no real model's dates can change a result.
+RETIRED_ID, RETIRING_ID, DEPRECATED_ID = "test-retired", "test-retiring", "test-deprecated"
+
+
+@pytest.fixture(autouse=True)
+def _lifecycle_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    for row in (
+        ModelLifecycle(RETIRED_ID, retires=date(2026, 6, 15)),
+        ModelLifecycle(RETIRING_ID, retires=date(2026, 11, 30)),
+        ModelLifecycle(DEPRECATED_ID, deprecated_since=date(2026, 10, 15)),
+    ):
+        monkeypatch.setitem(LIFECYCLE_TABLE, row.model, row)
 
 
 def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
@@ -44,41 +53,41 @@ def _run_cli(**env: str) -> subprocess.CompletedProcess[str]:
 
 class TestCheckModels:
     def test_retired_answer_model_is_a_fatal_problem(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_ANSWER=RETIRED_ID)
+        settings = _settings(monkeypatch, ANSWER_MODEL=RETIRED_ID)
         problems = check_models(settings, today=TODAY)
-        problem = _by_key(problems)["LLM_MODEL_ANSWER"]
+        problem = _by_key(problems)["ANSWER_MODEL"]
         assert problem.reason == "retired"
         assert problem.model == RETIRED_ID
         assert problem.fatal
 
     def test_retired_on_the_retirement_day(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_AUX=RETIRING_ID)
+        settings = _settings(monkeypatch, AUX_MODEL=RETIRING_ID)
         problems = check_models(settings, today=date(2026, 11, 30))
-        assert _by_key(problems)["LLM_MODEL_AUX"].reason == "retired"
+        assert _by_key(problems)["AUX_MODEL"].reason == "retired"
 
     def test_retiring_soon_is_fatal(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_AUX=RETIRING_ID)
+        settings = _settings(monkeypatch, AUX_MODEL=RETIRING_ID)
         problems = check_models(settings, today=TODAY)
-        problem = _by_key(problems)["LLM_MODEL_AUX"]
+        problem = _by_key(problems)["AUX_MODEL"]
         assert problem.reason == "retiring_soon"
         assert problem.fatal
 
     def test_retiring_model_outside_the_window_is_clean(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_AUX=RETIRING_ID)
+        settings = _settings(monkeypatch, AUX_MODEL=RETIRING_ID)
         assert check_models(settings, today=date(2026, 9, 1)) == []
 
     def test_warn_window_is_the_settings_knob(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # 2026-10-01 is 60 days before 2026-11-30: outside 30, inside 90.
-        narrow = _settings(monkeypatch, LLM_MODEL_AUX=RETIRING_ID)
+        narrow = _settings(monkeypatch, AUX_MODEL=RETIRING_ID)
         assert check_models(narrow, today=date(2026, 10, 1)) == []
-        wide = _settings(monkeypatch, LLM_MODEL_AUX=RETIRING_ID, MODEL_RETIRE_WARN_DAYS="90")
+        wide = _settings(monkeypatch, AUX_MODEL=RETIRING_ID, MODEL_RETIRE_WARN_DAYS="90")
         problems = check_models(wide, today=date(2026, 10, 1))
-        assert _by_key(problems)["LLM_MODEL_AUX"].reason == "retiring_soon"
+        assert _by_key(problems)["AUX_MODEL"].reason == "retiring_soon"
 
     def test_warn_window_boundary_is_inclusive(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_AUX=RETIRING_ID)
+        settings = _settings(monkeypatch, AUX_MODEL=RETIRING_ID)
         assert check_models(settings, today=date(2026, 10, 31))  # 30 days left
         assert check_models(settings, today=date(2026, 10, 30)) == []  # 31 days left
 
@@ -86,37 +95,24 @@ class TestCheckModels:
         settings = _settings(monkeypatch)
         assert check_models(settings, today=TODAY) == []
 
-    def test_disabled_fallback_is_still_checked(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(
-            monkeypatch, LLM_MODEL_FALLBACK=RETIRED_ID, LLM_FALLBACK_ENABLED="false"
-        )
-        problems = check_models(settings, today=TODAY)
-        assert _by_key(problems)["LLM_MODEL_FALLBACK"].reason == "retired"
-
-    def test_judge_model_is_checked(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_JUDGE=RETIRED_ID)
-        assert _by_key(check_models(settings, today=TODAY))["LLM_MODEL_JUDGE"].fatal
-
     def test_unknown_model_id_is_fatal(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_AUX="claude-haiku-9-9")
-        problem = _by_key(check_models(settings, today=TODAY))["LLM_MODEL_AUX"]
+        settings = _settings(monkeypatch, AUX_MODEL="test-unknown")
+        problem = _by_key(check_models(settings, today=TODAY))["AUX_MODEL"]
         assert problem.reason == "unknown"
         assert problem.fatal
 
     def test_deprecated_without_retirement_date_warns(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        settings = _settings(monkeypatch, LLM_MODEL_AUX=DEPRECATED_ID)
-        problem = _by_key(check_models(settings, today=TODAY))["LLM_MODEL_AUX"]
+        settings = _settings(monkeypatch, AUX_MODEL=DEPRECATED_ID)
+        problem = _by_key(check_models(settings, today=TODAY))["AUX_MODEL"]
         assert problem.reason == "deprecated"
         assert not problem.fatal
 
     def test_each_bad_key_is_reported_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        settings = _settings(
-            monkeypatch, LLM_MODEL_ANSWER=RETIRED_ID, LLM_MODEL_FALLBACK=RETIRED_ID
-        )
+        settings = _settings(monkeypatch, ANSWER_MODEL=RETIRED_ID, OFFLINE_MODEL=RETIRED_ID)
         keys = [problem.key for problem in check_models(settings, today=TODAY)]
-        assert sorted(keys) == ["LLM_MODEL_ANSWER", "LLM_MODEL_FALLBACK"]
+        assert sorted(keys) == ["ANSWER_MODEL", "OFFLINE_MODEL"]
 
     def test_negative_warn_days_rejected_at_boot(self, monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(ValueError, match="MODEL_RETIRE_WARN_DAYS"):
@@ -124,12 +120,11 @@ class TestCheckModels:
 
 
 class TestCli:
-    def test_retired_model_exits_1_and_names_the_key(self) -> None:
-        # Real process and real clock: claude-sonnet-4-20250514 retired 2026-06-15, so the
-        # result cannot change with the date.
-        result = _run_cli(LLM_MODEL_ANSWER=RETIRED_ID)
+    def test_unknown_model_exits_1_and_names_the_key(self) -> None:
+        # Real process: the invented rows do not cross into it, so the id is unknown there.
+        result = _run_cli(ANSWER_MODEL="test-unknown")
         assert result.returncode == 1
-        assert "LLM_MODEL_ANSWER" in result.stdout
+        assert "ANSWER_MODEL" in result.stdout
 
     def test_default_models_exit_0(self) -> None:
         # Default ids carry no dates in the table, so the real clock cannot change the result.
@@ -139,30 +134,30 @@ class TestCli:
     def test_retiring_soon_exits_1(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setenv("LLM_MODEL_AUX", RETIRING_ID)
+        monkeypatch.setenv("AUX_MODEL", RETIRING_ID)
         assert main(today=TODAY) == 1
-        assert "LLM_MODEL_AUX" in capsys.readouterr().out
+        assert "AUX_MODEL" in capsys.readouterr().out
 
     def test_retiring_model_outside_window_exits_0(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setenv("LLM_MODEL_AUX", RETIRING_ID)
+        monkeypatch.setenv("AUX_MODEL", RETIRING_ID)
         assert main(today=date(2026, 9, 1)) == 0
         assert capsys.readouterr().out == ""
 
     def test_deprecated_without_date_exits_0_but_prints_the_key(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setenv("LLM_MODEL_AUX", DEPRECATED_ID)
+        monkeypatch.setenv("AUX_MODEL", DEPRECATED_ID)
         assert main(today=TODAY) == 0
-        assert "LLM_MODEL_AUX" in capsys.readouterr().out
+        assert "AUX_MODEL" in capsys.readouterr().out
 
 
 class TestCliConfigErrors:
     def test_missing_env_prints_one_line_with_names_and_exits_1(self, tmp_path: Path) -> None:
         # Real process: a missing required key must not end in a traceback. It runs outside
         # backend/ so a developer's local backend/.env cannot supply the key.
-        absent = {"DB_PASSWORD", "ANTHROPIC_API_KEY"}
+        absent = {"DB_PASSWORD"}
         env = {key: value for key, value in os.environ.items() if key not in absent}
         env["PYTHONPATH"] = str(BACKEND_DIR)
         result = subprocess.run(
@@ -194,11 +189,12 @@ class TestCliConfigErrors:
     def test_cross_field_error_names_the_variables(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setenv("LLM_MODEL_JUDGE", "claude-sonnet-5-5")
+        monkeypatch.setenv("LANGFUSE_ENABLED", "true")
         assert main(today=TODAY) == 1
-        err = capsys.readouterr().err
-        assert err == "model-lifecycle: config invalid: LLM_MODEL_JUDGE, LLM_MODEL_ANSWER\n"
-        assert "claude-sonnet-5-5" not in err
+        assert capsys.readouterr().err == (
+            "model-lifecycle: config invalid: LANGFUSE_ENABLED, LANGFUSE_HOST, "
+            "LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY\n"
+        )
 
 
 class TestModuleEntryPoint:
@@ -206,7 +202,7 @@ class TestModuleEntryPoint:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # In-process run of the `__main__` guard, so coverage sees the entry line.
-        monkeypatch.setenv("LLM_MODEL_ANSWER", RETIRED_ID)
+        monkeypatch.setenv("ANSWER_MODEL", "test-unknown")
         monkeypatch.delitem(sys.modules, "src.model_lifecycle", raising=False)
         with pytest.raises(SystemExit) as exc:
             runpy.run_module("src.model_lifecycle", run_name="__main__")
@@ -219,9 +215,9 @@ class TestLifecycleTableInConfig:
     ) -> None:
         settings = _settings(monkeypatch)
         for model in (
-            settings.llm_model_answer,
-            settings.llm_model_aux,
-            settings.llm_model_judge,
-            settings.llm_model_fallback,
+            settings.answer_model,
+            settings.degrade_model,
+            settings.aux_model,
+            settings.offline_model,
         ):
             assert LIFECYCLE_TABLE[model].model == model

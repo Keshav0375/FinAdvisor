@@ -24,8 +24,8 @@ Changes to this stack require explicit human approval:
 | Framework | FastAPI | latest |
 | ORM | SQLAlchemy (async) | 2.x |
 | Database | PostgreSQL + pgvector | 17 |
-| Agent | Anthropic SDK (direct) | latest |
-| LLM Gateway | None (Anthropic direct); Kong returns in E2 | n/a |
+| Model calls | OpenAI via Kong `/llm/*`, own `httpx` adapter (`backend/src/llm_gateway/`), no vendor SDK | n/a |
+| LLM Gateway | Kong OSS, DB-less (`kong/`) | 3.9.5 |
 | Observability | Langfuse Cloud (ADR-018; not self-hosted) | n/a |
 | Container | Docker Compose | 3.x |
 | CI | GitHub Actions | n/a |
@@ -120,6 +120,6 @@ tests/compose/check_compose.sh           # compose acceptance check
 ## When Stuck
 
 1. Check `docs/repo-layout.md` and `docs/ci.md`
-2. Check the Anthropic SDK docs for model, base URL and streaming settings
+2. Check `kong/`, `docs/spikes/S-K1.md` and `docs/spikes/S-L1.md` for model, base URL and streaming behaviour
 3. Ask the user before implementing anything ambiguous
 4. Never guess at financial regulations

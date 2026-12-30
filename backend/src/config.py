@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
@@ -14,12 +16,15 @@ PLACEHOLDER_SECRETS = frozenset({"replace_me", "changeme", "change-me", "placeho
 
 # Hosts where a plain-http LLM endpoint is allowed (local test servers); security floor, not a knob.
 LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# Plain http to Kong (arch 06 6.6): this machine, the compose and kind service, an internal ALB.
+KONG_HTTP_HOSTS = frozenset({"localhost", "kong"})
+INTERNAL_ALB_HOST = re.compile(r"internal-[a-z0-9-]+\.[a-z0-9-]+\.elb\.amazonaws\.com")
 
 # Cell ids prefix every new id (src/ids.py), so they hold no "_".
 CELL_ID_PATTERN = r"[a-z0-9-]+"
 DEFAULT_HOME_CELL = "use1-a"
 
-MODEL_LIFECYCLE_SOURCE_URL = "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+MODEL_LIFECYCLE_SOURCE_URL = "https://platform.openai.com/docs/deprecations"
 
 
 @dataclass(frozen=True)
@@ -30,20 +35,16 @@ class ModelLifecycle:
     source: str = MODEL_LIFECYCLE_SOURCE_URL
 
 
-# Allowlist of known model ids for the LLM_MODEL_* settings below (ADR-025 R6: allowlist in
-# config). An id absent from this table is an `unknown` problem (arch 06 section 6.6: unknown ids
-# fail). Dates come from ADR-006 (decision-logs.md, accepted 2026-11-01), not re-verified live;
-# the table is a standing maintenance cost (ADR-006, "Harder later"). The ADR gives no
-# retirement date for claude-haiku-4-5, so it only warns. src/model_lifecycle.py holds the logic.
+# Allowlist of known model ids for the *_MODEL settings below (ADR-025 R6: allowlist in config).
+# An id absent from this table is an `unknown` problem (arch 06 section 6.6: unknown ids fail).
+# No retirement or deprecation date is recorded for these three; the table is a standing
+# maintenance cost. src/model_lifecycle.py holds the logic.
 LIFECYCLE_TABLE: dict[str, ModelLifecycle] = {
     row.model: row
     for row in (
-        ModelLifecycle("claude-sonnet-5-5"),
-        ModelLifecycle("claude-haiku-5-5"),
-        ModelLifecycle("claude-sonnet-4-6"),
-        ModelLifecycle("claude-sonnet-4-5", retires=date(2026, 11, 30)),
-        ModelLifecycle("claude-haiku-4-5", deprecated_since=date(2026, 10, 15)),
-        ModelLifecycle("claude-sonnet-4-20250514", retires=date(2026, 6, 15)),
+        ModelLifecycle("gpt-6.1-terra"),
+        ModelLifecycle("gpt-6-luna"),
+        ModelLifecycle("gpt-6.2-sol"),
     )
 }
 
@@ -51,6 +52,24 @@ LIFECYCLE_TABLE: dict[str, ModelLifecycle] = {
 def _env(name: str, **kwargs: Any) -> Any:
     """Field read from the upper-case environment variable `name`; errors name that variable."""
     return Field(validation_alias=name, **kwargs)
+
+
+def _http_url(value: str, http_ok: Callable[[str], bool], allowed: str) -> str:
+    # API keys are sent to some URLs and the token signing keys come from another, so all must be
+    # https (http only where `http_ok` says so) and must not carry credentials. Messages never
+    # echo the value.
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+    except ValueError:
+        raise ValueError("is not a valid URL") from None
+    if parts.scheme not in ("http", "https") or not host:
+        raise ValueError("must be an absolute http(s) URL")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("must not contain credentials (userinfo)")
+    if parts.scheme == "http" and not http_ok(host):
+        raise ValueError(f"must use https (http is allowed only for {allowed})")
+    return value
 
 
 class Settings(BaseSettings):
@@ -98,13 +117,16 @@ class Settings(BaseSettings):
     home_cell: str = _env("HOME_CELL", default=DEFAULT_HOME_CELL, pattern=rf"^{CELL_ID_PATTERN}$")
 
     # LLM (model ids are checked against LIFECYCLE_TABLE above by src/model_lifecycle.py)
-    anthropic_api_key: SecretStr | None = _env("ANTHROPIC_API_KEY", default=None)
-    anthropic_base_url: str = _env("ANTHROPIC_BASE_URL", default="https://api.anthropic.com")
-    llm_model_answer: str = _env("LLM_MODEL_ANSWER", default="claude-sonnet-5-5")
-    llm_model_aux: str = _env("LLM_MODEL_AUX", default="claude-haiku-5-5")
-    llm_model_judge: str = _env("LLM_MODEL_JUDGE", default="claude-haiku-5-5")
-    llm_model_fallback: str = _env("LLM_MODEL_FALLBACK", default="claude-sonnet-4-6")
-    llm_fallback_enabled: bool = _env("LLM_FALLBACK_ENABLED", default=False)
+    # Every model call goes through Kong (ADR-054); the app holds no provider key.
+    kong_llm_base_url: str = _env("KONG_LLM_BASE_URL", default="http://localhost:8000/llm")
+    kong_llm_api_key: SecretStr = _env("KONG_LLM_API_KEY")
+    answer_model: str = _env("ANSWER_MODEL", default="gpt-6.1-terra")
+    degrade_model: str = _env("DEGRADE_MODEL", default="gpt-6-luna")
+    aux_model: str = _env("AUX_MODEL", default="gpt-6-luna")
+    offline_model: str = _env("OFFLINE_MODEL", default="gpt-6.2-sol")
+    llm_reasoning_effort: str = _env("LLM_REASONING_EFFORT", default="none")
+    offline_reasoning_effort: str = _env("OFFLINE_REASONING_EFFORT", default="low")
+    answer_max_completion_tokens: int = _env("ANSWER_MAX_COMPLETION_TOKENS", default=1200, gt=0)
     # A model retiring within this many days is reported (arch 06 section 6.6).
     model_retire_warn_days: int = _env("MODEL_RETIRE_WARN_DAYS", default=30, ge=0)
 
@@ -189,7 +211,19 @@ class Settings(BaseSettings):
     def _blank_is_unset(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
-    @field_validator("db_host", "db_name", "db_user", "rerank_model", mode="after")
+    @field_validator(
+        "db_host",
+        "db_name",
+        "db_user",
+        "rerank_model",
+        "answer_model",
+        "degrade_model",
+        "aux_model",
+        "offline_model",
+        "llm_reasoning_effort",
+        "offline_reasoning_effort",
+        mode="after",
+    )
     @classmethod
     def _not_blank(cls, value: str) -> str:
         if not value.strip():
@@ -198,7 +232,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "db_password",
-        "anthropic_api_key",
+        "kong_llm_api_key",
         "fa_owner_password",
         "fa_app_password",
         "fa_worker_password",
@@ -224,7 +258,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("voyage_api_key", mode="after")
+    @field_validator("kong_llm_api_key", "voyage_api_key", mode="after")
     @classmethod
     def _header_safe(cls, value: SecretStr | None) -> SecretStr | None:
         # An HTTP client's header errors can quote the value, so refuse what would raise them.
@@ -233,26 +267,21 @@ class Settings(BaseSettings):
             raise ValueError("must be printable ASCII")
         return value
 
-    @field_validator("anthropic_base_url", "voyage_base_url", "cognito_jwks_url", mode="after")
+    @field_validator("voyage_base_url", "cognito_jwks_url", mode="after")
     @classmethod
     def _url_safe(cls, value: str | None) -> str | None:
-        # API keys are sent to some URLs and the token signing keys come from another, so all
-        # must be https (http only for local servers) and must not carry credentials. Messages
-        # never echo the value.
         if value is None:
             return None
-        try:
-            parts = urlsplit(value)
-            host = parts.hostname
-        except ValueError:
-            raise ValueError("is not a valid URL") from None
-        if parts.scheme not in ("http", "https") or not host:
-            raise ValueError("must be an absolute http(s) URL")
-        if parts.username is not None or parts.password is not None:
-            raise ValueError("must not contain credentials (userinfo)")
-        if parts.scheme == "http" and host not in LOCAL_HTTP_HOSTS:
-            raise ValueError("must use https (http is allowed only for localhost)")
-        return value
+        return _http_url(value, LOCAL_HTTP_HOSTS.__contains__, "localhost")
+
+    @field_validator("kong_llm_base_url", mode="after")
+    @classmethod
+    def _kong_url_safe(cls, value: str) -> str:
+        return _http_url(
+            value,
+            lambda host: host in KONG_HTTP_HOSTS or INTERNAL_ALB_HOST.fullmatch(host) is not None,
+            "localhost, kong and an internal ALB",
+        )
 
     @field_validator("valkey_url", mode="after")
     @classmethod
@@ -269,8 +298,6 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_cross_field_rules(self) -> Settings:
-        if self.llm_model_judge == self.llm_model_answer:
-            raise ValueError("LLM_MODEL_JUDGE must differ from LLM_MODEL_ANSWER")
         if self.langfuse_enabled:
             missing = [
                 name
