@@ -46,7 +46,8 @@ jobs:
           FA_APP_PASSWORD: ci-unused-app-pass
           FA_WORKER_PASSWORD: ci-unused-worker-pass
           FA_EVAL_PASSWORD: ci-unused-eval-pass
-          ANTHROPIC_API_KEY: ci-unused-anthropic-key
+          OPENAI_API_KEY: ci-unused-openai-key
+          KONG_LLM_API_KEY: ci-unused-kong-key
 
   compose-gate:
     if: always()

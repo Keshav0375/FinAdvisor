@@ -1,8 +1,9 @@
 # CI
 
-Three workflows in `.github/workflows/`: `ci-backend.yml` (`ci-backend`), `ci-security.yml`
-(`ci-security`) and `ci-compose.yml` (`ci-compose`). Each runs on every pull request to `main` or
-`master` (the v3 build branch) and every push to either; `ci-security` also runs weekly. None has a
+Four workflows in `.github/workflows/`: `ci-backend.yml` (`ci-backend`), `ci-security.yml`
+(`ci-security`), `ci-compose.yml` (`ci-compose`) and `ci-kong.yml` (`ci-kong`). Each runs on every
+pull request to `main` or `master` (the v3 build branch) and every push to either; `ci-security` also
+runs weekly. None has a
 path filter, so a required check always starts, and each ends in one gate check. Token is read-only
 (`permissions: contents: read`), a newer push cancels the superseded run of the same pull request,
 every action is pinned to a full commit SHA with its tag in a comment, and no job reads a repository
@@ -20,12 +21,16 @@ Making a check required is a GitHub setting; see [Gates and branch rules](#gates
 | `backend-integration` | `ci-backend` | service containers `pgvector/pgvector:0.8.5-pg17`, `apache/kafka:4.4.0` and `valkey/valkey:8.1.13-alpine` (pinned by digest; health checks, so the job waits for healthy), `postgresql-client-17` (from the PostgreSQL apt repository), `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh`; records coverage and uploads `.coverage.integration` |
 | `backend-coverage` | `ci-backend` | needs both test jobs, downloads both data files, `backend/scripts/coverage_gate.sh`: `coverage combine`, `coverage report`, `coverage xml`, and on a pull request `diff-cover` against the base branch |
 | `compose` | `ci-compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
+| `kong-changes` | `ci-kong` | `.github/scripts/ci_gate.py changed`: a pull request that only touches `frontend/`, `docs/` or `*.md` skips the two jobs below |
+| `kong-config` | `ci-kong` | on an arm64 runner (`ubuntu-24.04-arm`): `python -m unittest discover -s tests/kong`, then `tests/kong/check_kong.sh config` (builds the image, also for arm64, and `kong config parse` with the offline route off and on) |
+| `kong-integration` | `ci-kong` | on amd64: `tests/kong/check_kong.sh http` (Kong and a stub OpenAI with demo keys: the `/llm/*` routes, body cap, rate limit, logs and the upstream certificate) |
 | `pip-audit` | `ci-security` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
 | `gitleaks` | `ci-security` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
-| `trivy` | `ci-security` | `trivy fs` (lockfiles, Dockerfiles), then `trivy image` of the backend `runtime` target, both with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
+| `trivy` | `ci-security` | `trivy fs` (lockfiles, Dockerfiles), then `trivy image` of the backend `runtime` target and of the `kong/` image, all with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
 | `backend-gate` | `ci-backend` | `.github/scripts/ci_gate.py results`: passes only if every other job of the file succeeded |
 | `security-gate` | `ci-security` | `.github/scripts/ci_gate.py results`: passes only if every other job of the file succeeded |
 | `compose-gate` | `ci-compose` | `.github/scripts/ci_gate.py results`: passes only if every other job of the file succeeded |
+| `kong-gate` | `ci-kong` | `.github/scripts/ci_gate.py results`: passes only if every other job of the file succeeded, or was skipped because `kong-changes` said so |
 
 Tool versions (Python 3.12, Poetry 2.1.2, and the pinned pip-audit, poetry-plugin-export,
 gitleaks and trivy) live in the workflow-level `env`; each workflow holds its own. The gitleaks and trivy binaries are downloaded
@@ -53,7 +58,9 @@ They live in `ci-security.yml`. Any finding fails the job. Exceptions are writte
   that date the entry stops working and the job fails again. Today the file has no entries
   (E0-T16 removed the GCP Terraform and the frontend image they covered).
 - pip-audit: the `--ignore-vuln` ids in the `pip-audit` job have a comment with reason and expiry.
-- Base images stay pinned by digest. A digest bump is the fix for an image finding.
+- Base images stay pinned by digest. A digest bump is the fix for an image finding. One exception:
+  `kong/Dockerfile` upgrades `login` and `passwd` (CVE-2026-150246) until a rebuilt `kong:3.9.5`
+  base exists; drop that step with the digest bump.
 
 Run them locally with the same commands as the jobs (`gitleaks`, `trivy` and `pip-audit` at the versions
 in the `env` of `ci-security.yml`):
@@ -62,6 +69,7 @@ in the `env` of `ci-security.yml`):
 gitleaks git --log-opts=HEAD --config .gitleaks.toml
 trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed .
 docker build --target runtime -t finadvisor-api:scan backend && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-api:scan
+docker build -t finadvisor-kong:scan kong && trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-kong:scan
 (cd backend && poetry export --with dev --without-hashes -o /tmp/req.txt && pip-audit -r /tmp/req.txt --strict)
 ```
 
@@ -89,7 +97,7 @@ Run on 2026-12-20, draft pull requests #453 to #456, all closed after the runs.
   `skipped`, `failed` or `error`, or no passed test. A skipped integration test means a service was
   missing and the run proved nothing.
 - `.github/scripts/ci_gate.py` (stdlib only): `results` is what the gate jobs run; `changed` (which
-  pull requests need the backend jobs) is not used by any workflow until the path skip lands.
+  pull requests need the jobs) is used by `ci-kong`; `ci-backend` has no path skip yet.
 - `.github/scripts/branch_rules.py` (stdlib only, calls `gh api`): the branch rules, run by hand
   (below).
 - `tests/ci/` holds stdlib-only tests for these scripts, for the workflow policy (pinned SHAs,
@@ -133,11 +141,12 @@ and an `-pg18` image (exit 1).
 
 ## Gates and branch rules
 
-- Required checks: `ticket-title`, `backend-gate`, `security-gate` and `compose-gate`; `main` has
-  no `ticket-title`, because `pr-ticket.yml` runs only for pull requests into `master`. A pull
+- Required checks: `ticket-title`, `backend-gate`, `security-gate`, `compose-gate` and `kong-gate`;
+  `main` has no `ticket-title`, because `pr-ticket.yml` runs only for pull requests into `master`. A pull
   request is required with 0 approvals, rules apply to administrators, no force push, no deletion.
   Until the owner runs the script, the old job names stay required and still report.
-- Owner step, once, after the merge and a green run of the three gates:
+- Owner step, once, after the merge and a green run of the four gates (`kong-gate` needs `ci-kong.yml`
+  on `master`):
 
   ```
   python3 .github/scripts/branch_rules.py
@@ -147,7 +156,7 @@ and an `-pg18` image (exit 1).
 
   Later gates are added to `REQUIRED_CHECKS` and the script is run again, until E7-T4 takes the
   rules over.
-- Once the rules are on, a pull request into `main` can merge only if the three new workflow files
+- Once the rules are on, a pull request into `main` can merge only if the four gate workflow files
   are part of its merge result, because `main` still has the old workflow and administrators cannot
   bypass. A pull request from `master` brings them. Open pull requests update from `master` first.
   Direct pushes to `master` and `main` are rejected.
@@ -157,7 +166,7 @@ and an `-pg18` image (exit 1).
 ## PR gate time
 
 The whole gate must stay under 12 minutes (architecture 7.4, tier PR). Measure a green run of each of the
-three workflows on a pull request (the gate time is the slowest) with:
+four workflows on a pull request (the gate time is the slowest) with:
 
 ```
 gh run view <run-id> --json createdAt,updatedAt

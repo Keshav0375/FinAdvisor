@@ -6,7 +6,6 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Any
 
-import anthropic
 import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -70,12 +69,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.redactor = create_redactor(settings)
     log.info("pii_redactor_initialized", mode=settings.pii_mode)
-
-    app.state.llm_client = anthropic.AsyncAnthropic(
-        api_key=settings.anthropic_api_key.get_secret_value(),
-        base_url=settings.anthropic_base_url,
-    )
-    log.info("llm_client_initialized", base_url=settings.anthropic_base_url)
 
     app.state.valkey = build_valkey(settings)
 

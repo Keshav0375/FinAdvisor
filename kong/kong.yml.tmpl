@@ -1,0 +1,61 @@
+# Kong 3.9.5 DB-less config for /llm/*, rendered by entrypoint.sh. The body is JSON (also valid YAML)
+# so that tests read it with the standard library. Lines that start with # are dropped at render.
+{
+  "_format_version": "3.0",
+  "consumers": [
+    {"username": "fa-llm", "keyauth_credentials": [
+      {"key": "__KONG_LLM_API_KEY_NEXT__"},
+      {"key": "__KONG_LLM_API_KEY__"}
+    ]}
+  ],
+  "services": [
+    {"name": "llm-answer", "url": "__CHAT_BASE__/v1/chat/completions",
+     "retries": 0, "read_timeout": 65000, "write_timeout": 65000,
+     "routes": [{"name": "llm-answer", "paths": ["~/llm/answer$"], "methods": ["POST"], "response_buffering": false,
+       "plugins": [
+         {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
+         {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+       ]}]},
+    {"name": "llm-degrade", "url": "__CHAT_BASE__/v1/chat/completions",
+     "retries": 0, "read_timeout": 65000, "write_timeout": 65000,
+     "routes": [{"name": "llm-degrade", "paths": ["~/llm/degrade$"], "methods": ["POST"], "response_buffering": false,
+       "plugins": [
+         {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
+         {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+       ]}]},
+    {"name": "llm-aux", "url": "__CHAT_BASE__/v1/chat/completions",
+     "retries": 0, "read_timeout": 65000, "write_timeout": 65000,
+     "routes": [{"name": "llm-aux", "paths": ["~/llm/aux$"], "methods": ["POST"], "response_buffering": false,
+       "plugins": [
+         {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
+         {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+       ]}]},
+# offline-begin
+    {"name": "llm-offline", "url": "__CHAT_BASE__/v1/chat/completions",
+     "retries": 0, "read_timeout": 65000, "write_timeout": 65000,
+     "routes": [{"name": "llm-offline", "paths": ["~/llm/offline$"], "methods": ["POST"], "response_buffering": false,
+       "plugins": [
+         {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
+         {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+       ]}]},
+# offline-end
+    {"name": "llm-embeddings", "url": "http://localhost:32000",
+     "retries": 0, "read_timeout": 65000, "write_timeout": 65000,
+     "routes": [{"name": "llm-embeddings", "paths": ["~/llm/embeddings$"], "methods": ["POST"], "response_buffering": false,
+       "plugins": [
+         {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
+         {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Accept-Encoding"]}, "add": {"headers": ["Accept-Encoding:gzip"]}}},
+         {"name": "ai-proxy", "config": {"route_type": "preserve", "max_request_body_size": 1048576,
+           "logging": {"log_payloads": false, "log_statistics": false},
+           "auth": {"header_name": "Authorization", "header_value": "{vault://env/fa-openai-auth}"},
+           "model": {"provider": "openai", "name": "__EMBED_MODEL__", "options": {
+             __EMBED_UPSTREAM_URL__
+             "upstream_path": "/v1/embeddings"}}}}
+       ]}]}
+  ]
+}

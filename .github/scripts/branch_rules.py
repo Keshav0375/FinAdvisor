@@ -14,7 +14,7 @@ from typing import Any
 REPO = "Keshav0375/FinAdvisor"
 # Later gates are added here. `main` leaves out ticket-title because pr-ticket.yml runs only for
 # PRs into master.
-REQUIRED_CHECKS = ("ticket-title", "backend-gate", "security-gate", "compose-gate")
+REQUIRED_CHECKS = ("ticket-title", "backend-gate", "security-gate", "compose-gate", "kong-gate")
 
 
 def protection_path(branch: str) -> str:

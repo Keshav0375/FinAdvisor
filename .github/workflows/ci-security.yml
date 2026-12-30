@@ -107,6 +107,11 @@ jobs:
           docker build --target runtime -t finadvisor-api:scan backend
           "${RUNNER_TEMP}/trivy" image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-api:scan
 
+      - name: Build and scan the Kong image
+        run: |
+          docker build -t finadvisor-kong:scan kong
+          "${RUNNER_TEMP}/trivy" image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed finadvisor-kong:scan
+
   security-gate:
     if: always()
     needs: [pip-audit, gitleaks, trivy]
