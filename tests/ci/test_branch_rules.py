@@ -9,13 +9,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from test_workflow_rules import jobs
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "scripts" / "branch_rules.py"
@@ -159,9 +160,7 @@ class BranchRulesTest(unittest.TestCase):
 
         blocks: dict[str, str] = {}
         for path in (ROOT / ".github" / "workflows").glob("*.yml"):
-            body = path.read_text().split("\njobs:\n", 1)[-1]
-            parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):[ \t]*\n", body)
-            blocks.update(zip(parts[1::2], parts[2::2]))
+            blocks.update(jobs(path.read_text()))
         self.assertTrue(module.REQUIRED_CHECKS)
         for check in module.REQUIRED_CHECKS:
             with self.subTest(check):

@@ -62,8 +62,9 @@ def workflow_texts() -> dict[str, str]:
 
 def jobs(text: str) -> dict[str, str]:
     body = re.split(r"(?m)^jobs:\n", text, maxsplit=1)[-1]
-    parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):[ \t]*\n", body)
-    return dict(zip(parts[1::2], parts[2::2]))
+    # Any line at indent 2 that is not a comment is a job key, however YAML lets it be written.
+    parts = re.split(r"(?m)^  ([^ #\n][^:\n]*):.*\n", body)
+    return {key.strip(" \t\"'"): block for key, block in zip(parts[1::2], parts[2::2], strict=True)}
 
 
 def shown_name(job_id: str, block: str) -> str:
@@ -80,6 +81,12 @@ def gate_problems(text: str) -> list[str]:
     problems = []
     if not re.search(r"(?m)^    if: always\(\)$", block):
         problems.append("gate has no if: always()")
+    if "continue-on-error" in text:
+        problems.append("continue-on-error can pass off a failed job as a success")
+    if "||" in block:
+        problems.append("gate can hide a failure with ||")
+    if re.search(r"\bif[\"']?[ \t]*:", block.replace("    if: always()\n", "", 1)):
+        problems.append("gate has a condition besides if: always()")
     needs = re.search(r"(?m)^    needs: \[([^\]]*)\]$", block)
     listed = {n.strip() for n in needs.group(1).split(",")} if needs else set()
     if listed != set(found) - set(gates):
@@ -162,6 +169,22 @@ class WorkflowRulesTest(unittest.TestCase):
         self.assertEqual(gate_problems(GOOD), [])
         self.assertTrue(gate_problems(GOOD.replace("needs: [work, other]", "needs: [work]")))
         self.assertTrue(gate_problems(GOOD.replace("    if: always()\n", "")))
+        missed = "gate needs ['other', 'work'], jobs are ['extra', 'other', 'work']"
+        for key in ("extra: # E2-T4", '"extra":', "'extra':", "extra: {}"):
+            with self.subTest(key=key):
+                bad = GOOD.replace("  x-gate:\n", f"  {key}\n  x-gate:\n")
+                self.assertEqual(gate_problems(bad), [missed])
+        hidden = {
+            "continue-on-error": GOOD.replace(
+                "  work:\n", "  work:\n    continue-on-error: true\n"
+            ),
+            "|| true": GOOD.replace("ci_gate.py results", "ci_gate.py results || true"),
+            "step if": GOOD.replace("      - env:\n", "      - if: false\n        env:\n"),
+        }
+        for label, bad in hidden.items():
+            with self.subTest(label):
+                self.assertNotEqual(bad, GOOD)
+                self.assertEqual(len(gate_problems(bad)), 1)
         for name, text in self.gated().items():
             with self.subTest(file=name):
                 self.assertEqual(gate_problems(text), [])
