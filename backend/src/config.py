@@ -132,11 +132,14 @@ class Settings(BaseSettings):
 
     # Retrieval confidence gate (arch 12 §12.11). RERANK_MODEL must be the model the committed
     # thresholds were fitted with; unset GATE_* keep the values of retrieval/gate_thresholds.json.
-    rerank_model: str = _env("RERANK_MODEL", default="rerank-3-lite")
+    # It must also equal AUX_MODEL: rerank goes through /llm/aux.
+    rerank_model: str = _env("RERANK_MODEL", default="gpt-6-luna")
     # One try; the limit covers the whole call (arch 12.2 stage 7).
-    rerank_timeout_ms: int = _env("RERANK_TIMEOUT_MS", default=700, gt=0, le=60000)
+    rerank_timeout_ms: int = _env("RERANK_TIMEOUT_MS", default=1500, gt=0, le=60000)
     # The gate reads the top1-to-top6 score gap; with fewer passages it refuses reranked questions.
     rerank_top_n: int = _env("RERANK_TOP_N", default=6, ge=6, le=100)
+    # Passages sent to the one rerank call, the first in RRF order (arch 12.2).
+    rerank_candidates: int = _env("RERANK_CANDIDATES", default=15, gt=0)
     gate_score_min: float | None = _env("GATE_SCORE_MIN", default=None, ge=0, le=1)
     gate_gap_min: float | None = _env("GATE_GAP_MIN", default=None, ge=0, le=1)
 
@@ -160,10 +163,6 @@ class Settings(BaseSettings):
     principal_cache_ttl_s: float = _env("PRINCIPAL_CACHE_TTL_S", default=60.0, ge=0)
     principal_cache_max_entries: int = _env("PRINCIPAL_CACHE_MAX_ENTRIES", default=1024, gt=0)
 
-    # Voyage is rerank only until E2-T9. The key is optional, so boot works without it; without the
-    # key rerank keeps the RRF order.
-    voyage_api_key: SecretStr | None = _env("VOYAGE_API_KEY", default=None)
-    voyage_base_url: str = _env("VOYAGE_BASE_URL", default="https://api.voyageai.com/v1")
     # Embeddings through Kong /llm/embeddings (ADR-056); api and kong read the same EMBED_MODEL.
     embed_model: str = _env("EMBED_MODEL", default="text-embedding-3-small")
     embed_dim: int = _env("EMBED_DIM", default=1024, gt=0)
@@ -252,7 +251,7 @@ class Settings(BaseSettings):
             raise ValueError("is still a placeholder; set a real value")
         return value
 
-    @field_validator("voyage_api_key", "persist_bucket", mode="before")
+    @field_validator("persist_bucket", mode="before")
     @classmethod
     def _unfilled_is_unset(cls, value: object) -> object:
         # Optional keys: a blank or placeholder line (as in .env.example) must not stop boot.
@@ -260,7 +259,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("kong_llm_api_key", "voyage_api_key", mode="after")
+    @field_validator("kong_llm_api_key", mode="after")
     @classmethod
     def _header_safe(cls, value: SecretStr | None) -> SecretStr | None:
         # An HTTP client's header errors can quote the value, so refuse what would raise them.
@@ -269,7 +268,7 @@ class Settings(BaseSettings):
             raise ValueError("must be printable ASCII")
         return value
 
-    @field_validator("voyage_base_url", "cognito_jwks_url", mode="after")
+    @field_validator("cognito_jwks_url", mode="after")
     @classmethod
     def _url_safe(cls, value: str | None) -> str | None:
         if value is None:
@@ -322,6 +321,8 @@ class Settings(BaseSettings):
             raise ValueError(f"the Cognito settings also need {', '.join(unset)}")
         if self.jwks_stale_ttl_s < self.jwks_cache_ttl_s:
             raise ValueError("JWKS_STALE_TTL_S must not be less than JWKS_CACHE_TTL_S")
+        if self.rerank_model != self.aux_model:
+            raise ValueError("RERANK_MODEL must equal AUX_MODEL: /llm/aux serves one model")
         return self
 
     @property

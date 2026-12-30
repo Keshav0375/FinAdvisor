@@ -1,7 +1,7 @@
 {
   "demo": true,
   "note": "SYNTHETIC DEMO SET. Questions and rerank scores are invented. Not a quality measurement. Replace with the golden set (E5-T3) and recorded retrieval.",
-  "rerank_model": "rerank-3-lite",
+  "rerank_model": "gpt-6-luna",
   "items": [
     {"id": "demo-01", "question": "DEMO synthetic answerable question 1", "answerable": true, "sentinel": false, "rerank_scores": [0.91, 0.74, 0.66, 0.58, 0.49, 0.41, 0.33]},
     {"id": "demo-02", "question": "DEMO synthetic answerable question 2", "answerable": true, "sentinel": false, "rerank_scores": [0.88, 0.8, 0.61, 0.52, 0.47, 0.39]},

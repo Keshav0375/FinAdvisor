@@ -1,9 +1,9 @@
 {
   "GATE_SCORE_MIN": 0.68,
   "GATE_GAP_MIN": 0.37999999999999995,
-  "rerank_model": "rerank-3-lite",
-  "fitted_on": "sha256:986ff7e97c4a4d5e8c19bce2e7de60a99cbb48fb06383bb36ffbcaafcc3cd867",
+  "rerank_model": "gpt-6-luna",
+  "fitted_on": "sha256:2f404b6fade5792559dbef4b93b04f74e3b09ee89df0f94cc978cf0a32fc9805",
   "demo_set": true,
   "precision": 1.0,
-  "date": "2026-12-24"
+  "date": "2026-12-30"
 }

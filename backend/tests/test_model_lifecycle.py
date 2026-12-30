@@ -30,6 +30,8 @@ def _lifecycle_rows(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
+    if "AUX_MODEL" in env:
+        env.setdefault("RERANK_MODEL", env["AUX_MODEL"])
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     return Settings(_env_file=None)  # type: ignore[call-arg]
@@ -135,6 +137,7 @@ class TestCli:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("AUX_MODEL", RETIRING_ID)
+        monkeypatch.setenv("RERANK_MODEL", RETIRING_ID)
         assert main(today=TODAY) == 1
         assert "AUX_MODEL" in capsys.readouterr().out
 
@@ -142,6 +145,7 @@ class TestCli:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("AUX_MODEL", RETIRING_ID)
+        monkeypatch.setenv("RERANK_MODEL", RETIRING_ID)
         assert main(today=date(2026, 9, 1)) == 0
         assert capsys.readouterr().out == ""
 
@@ -149,6 +153,7 @@ class TestCli:
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("AUX_MODEL", DEPRECATED_ID)
+        monkeypatch.setenv("RERANK_MODEL", DEPRECATED_ID)
         assert main(today=TODAY) == 0
         assert "AUX_MODEL" in capsys.readouterr().out
 

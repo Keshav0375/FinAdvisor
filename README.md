@@ -88,7 +88,6 @@ the answer cache.
 
 Where the code still differs from the design:
 
-- Rerank still calls Voyage directly. E2-T9 moves it to OpenAI through Kong.
 - The gateway code that calls Kong is in `backend/src/llm_gateway/`, but no api route calls it yet;
   E2-T11 builds it at runtime.
 - Kafka is in the compose stack, but the design has no Kafka runtime.
