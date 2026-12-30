@@ -11,6 +11,7 @@ from src.llm_gateway.transport import KongTransport
 from tests.llm_gateway.support import (
     ANSWER,
     SCHEMA,
+    FakeLedger,
     build_settings,
     collect,
     gateway_over,
@@ -167,7 +168,7 @@ async def test_post_json(status: int, text: str, calls: int) -> None:
         return httpx.Response(status, json={"data": [1]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        transport = KongTransport(build_settings(), http)
+        transport = KongTransport(build_settings(), http, FakeLedger())
         if status == 200 and calls:
             assert await transport.post_json("embeddings", {"input": text}, 5) == {"data": [1]}
         else:

@@ -224,9 +224,37 @@ def make_request(settings: Settings, role: str = "answer", **overrides: Any) -> 
     return GatewayRequest(**request_fields(role=role, **overrides))
 
 
-def gateway_over(settings: Settings, handler: Callable[[httpx.Request], Any]) -> LLMGateway:
+class FakeLedger:
+    """Stands in for `meter.Ledger`: keeps each row, can raise, or wait on `gate`."""
+
+    def __init__(self, error: Exception | None = None, gate: asyncio.Event | None = None) -> None:
+        self.error = error
+        self.gate = gate
+        self.rows: list[dict[str, Any]] = []
+        self.started = asyncio.Event()
+
+    async def append(self, **row: Any) -> None:
+        await asyncio.sleep(0)  # real I/O yields
+        self.started.set()
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.error is not None:
+            raise self.error
+        self.rows.append(row)
+
+
+async def drain(transport: KongTransport) -> None:
+    """Wait for the ledger writes still running."""
+    await asyncio.gather(*transport._writes)
+
+
+def gateway_over(
+    settings: Settings,
+    handler: Callable[[httpx.Request], Any],
+    ledger: FakeLedger | None = None,
+) -> LLMGateway:
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return LLMGateway(KongTransport(settings, http), settings)
+    return LLMGateway(KongTransport(settings, http, ledger or FakeLedger()), settings)
 
 
 async def collect(gateway: LLMGateway, request: GatewayRequest) -> list[Event]:

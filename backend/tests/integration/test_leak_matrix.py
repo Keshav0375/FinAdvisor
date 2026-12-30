@@ -131,8 +131,8 @@ async def test_each_role_can_do_its_own_work(world: World) -> None:
     """The policies refuse others without locking the owner of the work out."""
     a, public = world.a, world.public
     ledger = (
-        "INSERT INTO llm_ledger (id, provider, model, tokens_in, tokens_out, cost_usd) "
-        "VALUES ($1, 'p', 'm', 1, 1, 0.5)"
+        "INSERT INTO llm_ledger (id, provider, model, tokens_in, tokens_out, cost_usd, month) "
+        "VALUES ($1, 'p', 'm', 1, 1, 0.5, '2026-12-01')"
     )
     async with session(world.database, "fa_app") as db, principal(db, a["tenant"], a["user"]):
         for table in (*SUBJECT_TABLES, "outbox"):
