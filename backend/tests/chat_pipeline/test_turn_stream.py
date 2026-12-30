@@ -221,6 +221,21 @@ def test_pack_rebuild_roundtrip() -> None:
     assert rebuild(*packed) == [without_sources, *events[1:-1]]
 
 
+def test_pack_drops_nul() -> None:
+    """PostgreSQL holds no NUL, so model text with one must not fail the save."""
+    events = [
+        SseEvent(1, "delta", {"sentence": 0, "text": "A\0lpha."}),
+        SseEvent(2, "citation", {"quote": "q\0", "start": None}),
+        SseEvent(3, "delta", {"sentence": 1, "text": "Beta."}),
+    ]
+
+    packed = pack(events)
+
+    assert packed.content == "Alpha. Beta."
+    assert packed.citations == [{"quote": "q", "start": None}]
+    assert rebuild(*packed)[2].data == events[2].data
+
+
 def test_last_event_id() -> None:
     for value in (None, "", "$", "-1", "1234567890"):
         assert parse_last_event_id(value) == 0, value
