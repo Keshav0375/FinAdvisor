@@ -344,3 +344,10 @@ def test_row_limits(row: str, ms: float, failures: int, passed: bool) -> None:
     stats = spike.RerankStats(calls=1, latencies_ms=[ms])
     run = spike.Run([ms], failures, [1024], {15: stats, 30: stats})
     assert {r.name: r.passed for r in spike._rows(run, 1, None)}[row] is passed
+
+
+def test_rerank_failures_row_passes_at_the_limit() -> None:
+    stats = spike.RerankStats(calls=1000, failures=3, latencies_ms=[1.0])
+    run = spike.Run([1.0], 0, [1024], {15: stats, 30: stats})
+    rows = {r.name: r.passed for r in spike._rows(run, 1, None)}
+    assert rows["rerank 15 failures"] and rows["rerank 30 failures"]

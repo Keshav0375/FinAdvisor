@@ -34,6 +34,8 @@ BASE_URL = "http://127.0.0.1:8100/llm"
 TERRA, LUNA, EMBED_MODEL = "gpt-6.1-terra", "gpt-6-luna", "text-embedding-3-small"
 MAX_OUTPUT_TOKENS = 1200
 PASSAGE_CHARS = 2400
+# ASSUMPTION: a sufficient=false reply (arch 12.4) has no sentence, so not every call needs one.
+SAMPLE_FLOOR = 0.8
 PASSAGES_PATH = Path(__file__).with_name("s_l1_passages.json")
 TIMEOUT_S = 65.0
 # USD per 1M tokens: input, cached, cache write, output (arch 12.3 and the pricing page).
@@ -300,6 +302,7 @@ def summarize(results: list[AnswerResult]) -> dict[str, Any]:
         "calls": len(results),
         "ok": len(ok),
         "valid": valid,
+        "ttft_samples": len(ttft),
         "sentence_samples": len(sentence),
         "speed_samples": len(speed),
         "ttft_p50_ms": _pct(ttft, 50),
@@ -466,9 +469,13 @@ def _header_max(results: list[AnswerResult], name: str) -> int | None:
 def _rows(terra: ModelRun, luna: ModelRun) -> list[Row]:
     s = summarize(terra.measured)
     ok = f"ok={s['ok']}/{s['calls']}"
-    # A call without a sample (refusal, no usage) must not leave a PASS on the few that have one.
-    complete = s["ok"] == s["calls"] == s["sentence_samples"]
-    all_speeds = s["ok"] == s["calls"] == s["speed_samples"]
+    # A failed call fails each row; calls without a sample must not leave a PASS on the few left.
+    all_ok = s["ok"] == s["calls"]
+    floor = SAMPLE_FLOOR * s["calls"]
+    all_deltas = all_ok and s["ttft_samples"] == s["calls"]
+    enough_sentences = all_ok and s["sentence_samples"] >= floor
+    enough_speeds = all_ok and s["speed_samples"] >= floor
+    deltas = f"{ok}, first delta samples={s['ttft_samples']}/{s['calls']}"
     sentences = f"{ok}, sentences={s['sentence_samples']}/{s['calls']}"
     ttft = (s["ttft_p50_ms"], s["ttft_p95_ms"])
     sentence = (s["sentence_p50_ms"], s["sentence_p95_ms"])
@@ -491,29 +498,29 @@ def _rows(terra: ModelRun, luna: ModelRun) -> list[Row]:
         Row(
             "terra first content delta",
             "p50 <= 700 ms, p95 <= 1800 ms (UNCONFIRMED budget)",
-            f"p50 {_fmt(ttft[0], 'ms')}, p95 {_fmt(ttft[1], 'ms')}, {sentences}",
-            complete and _within(ttft[0], 700) and _within(ttft[1], 1800),
+            f"p50 {_fmt(ttft[0], 'ms')}, p95 {_fmt(ttft[1], 'ms')}, {deltas}",
+            all_deltas and _within(ttft[0], 700) and _within(ttft[1], 1800),
             shorter,
         ),
         Row(
             "first sentence after first delta",
             "p50 <= 350 ms, p95 <= 700 ms (to measure again)",
             f"p50 {_fmt(sentence[0], 'ms')}, p95 {_fmt(sentence[1], 'ms')}, {sentences}",
-            complete and _within(sentence[0], 350) and _within(sentence[1], 700),
+            enough_sentences and _within(sentence[0], 350) and _within(sentence[1], 700),
             shorter,
         ),
         Row(
             "terra output rate",
             "p50 >= about 124 tok/s for 800 tokens (ESTIMATE)",
             f"p50 {_fmt(speed, 'tok/s')}, {ok}, speed samples={s['speed_samples']}/{s['calls']}",
-            all_speeds and speed is not None and speed >= 124,
+            enough_speeds and speed is not None and speed >= 124,
             cut,
         ),
         Row(
             "terra full answer",
             "0.5 s + full call p95 < 8 s",
             f"{_fmt(full, 's', '.2f')} (0.5 s + full call p95), {sentences}",
-            complete and full is not None and full < 8,
+            enough_sentences and full is not None and full < 8,
             cut,
         ),
         Row(
@@ -615,6 +622,10 @@ def _note(terra: ModelRun, luna: ModelRun, n: int, live: bool, argv: list[str]) 
         "accepts them; the form follows arch 12.4.",
         "Quote rule (ASSUMPTION): a quote counts when it is a substring of the cited passage after "
         "whitespace and case are normalized.",
+        "Sample floor (ASSUMPTION): the first sentence, full answer and output rate rows need "
+        f"every call to succeed and a sample from at least {SAMPLE_FLOOR:.0%} of the calls, since "
+        "a `sufficient=false` reply holds no sentence; the first content delta row needs a sample "
+        "from every call.",
         "The `x-ratelimit-limit-*` headers are read as per-minute values (ASSUMPTION).",
         "The Build tier passes the rate tier row on tokens, but its $500 monthly cap is too small "
         "for L1 (arch 12.15).",

@@ -381,19 +381,43 @@ def test_row_limits(
     assert {r.name: r.passed for r in rows}[row] is passed
 
 
-def test_terra_rows_need_a_sample_from_every_call() -> None:
+LATENCY_ROWS = ("first sentence after first delta", "terra full answer")
+
+
+def _terra_rows(measured: list[spike.AnswerResult]) -> dict[str, spike.Row]:
+    return {r.name: r for r in spike._rows(_model_run(measured), _model_run([_call()]))}
+
+
+# A sufficient=false reply has no sentence: 80% of the calls must have one.
+@pytest.mark.parametrize(("missing", "passed"), [(1, True), (4, True), (5, False), (19, False)])
+def test_sentence_floor(missing: int, passed: bool) -> None:
     refusal = _call(sentence_s=None, content='{"sufficient": false, "sentences": []}')
-    luna = _model_run([_call()])
 
-    rows = {r.name: r for r in spike._rows(_model_run([_call()] + [refusal] * 19), luna)}
-    for name in (
-        "terra first content delta",
-        "first sentence after first delta",
-        "terra full answer",
-    ):
+    rows = _terra_rows([_call()] * (20 - missing) + [refusal] * missing)
+
+    assert rows["terra first content delta"].passed  # it needs no sentence
+    assert "first delta samples=20/20" in rows["terra first content delta"].result
+    for name in LATENCY_ROWS:
+        assert rows[name].passed is passed, name
+        assert f"sentences={20 - missing}/20" in rows[name].result, name
+
+
+@pytest.mark.parametrize(("missing", "passed"), [(1, True), (4, True), (5, False)])
+def test_speed_sample_floor(missing: int, passed: bool) -> None:
+    rows = _terra_rows([_call()] * (20 - missing) + [_call(tokens=None)] * missing)
+
+    assert rows["terra output rate"].passed is passed
+    assert f"speed samples={20 - missing}/20" in rows["terra output rate"].result
+
+
+def test_first_delta_needs_every_sample_and_no_row_allows_a_failed_call() -> None:
+    silent = _call()
+    silent.ttft_s = None
+    first = _terra_rows([_call()] * 19 + [silent])["terra first content delta"]
+    assert not first.passed and "first delta samples=19/20" in first.result
+
+    failed = _call()
+    failed.status = 500
+    rows = _terra_rows([_call()] * 19 + [failed])
+    for name in ("terra first content delta", "terra output rate", *LATENCY_ROWS):
         assert not rows[name].passed, name
-        assert "sentences=1/20" in rows[name].result, name
-
-    terra = _model_run([_call()] * 19 + [_call(tokens=None)])
-    rate = {r.name: r for r in spike._rows(terra, luna)}["terra output rate"]
-    assert not rate.passed and "speed samples=19/20" in rate.result

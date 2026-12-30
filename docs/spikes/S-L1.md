@@ -167,6 +167,7 @@ Run from `backend/`. Sample for each model: 1 warm-up, 20 measured calls and 1 c
 
 - The schema name `cited_answer` and the strict-mode form are ASSUMPTION until a live run accepts them; the form follows arch 12.4.
 - Quote rule (ASSUMPTION): a quote counts when it is a substring of the cited passage after whitespace and case are normalized.
+- Sample floor (ASSUMPTION): the first sentence, full answer and output rate rows need every call to succeed and a sample from at least 80% of the calls, since a `sufficient=false` reply holds no sentence; the first content delta row needs a sample from every call.
 - The `x-ratelimit-limit-*` headers are read as per-minute values (ASSUMPTION).
 - The Build tier passes the rate tier row on tokens, but its $500 monthly cap is too small for L1 (arch 12.15).
 - The spike Kong asks for no `apikey`, and all four routes drop it before the upstream.
