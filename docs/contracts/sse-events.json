@@ -1,0 +1,404 @@
+{
+  "citation": {
+    "additionalProperties": false,
+    "properties": {
+      "chunk_id": {
+        "format": "uuid",
+        "title": "Chunk Id",
+        "type": "string"
+      },
+      "cited_text": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Cited Text"
+      },
+      "doc_version": {
+        "format": "uuid",
+        "title": "Doc Version",
+        "type": "string"
+      },
+      "end": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "offsets in Unicode code points into the passage text sent",
+        "title": "End"
+      },
+      "licence_class": {
+        "title": "Licence Class",
+        "type": "string"
+      },
+      "quote": {
+        "title": "Quote",
+        "type": "string"
+      },
+      "section_path": {
+        "title": "Section Path",
+        "type": "string"
+      },
+      "sentence": {
+        "title": "Sentence",
+        "type": "integer"
+      },
+      "start": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "offsets in Unicode code points into the passage text sent",
+        "title": "Start"
+      },
+      "title": {
+        "title": "Title",
+        "type": "string"
+      }
+    },
+    "required": [
+      "sentence",
+      "chunk_id",
+      "doc_version",
+      "title",
+      "section_path",
+      "quote",
+      "cited_text",
+      "start",
+      "end",
+      "licence_class"
+    ],
+    "title": "Citation",
+    "type": "object"
+  },
+  "degraded": {
+    "additionalProperties": false,
+    "properties": {
+      "reason": {
+        "enum": [
+          "answer_model_unavailable",
+          "retrieval_only"
+        ],
+        "title": "Reason",
+        "type": "string"
+      }
+    },
+    "required": [
+      "reason"
+    ],
+    "title": "Degraded",
+    "type": "object"
+  },
+  "delta": {
+    "additionalProperties": false,
+    "properties": {
+      "sentence": {
+        "title": "Sentence",
+        "type": "integer"
+      },
+      "text": {
+        "title": "Text",
+        "type": "string"
+      }
+    },
+    "required": [
+      "sentence",
+      "text"
+    ],
+    "title": "Delta",
+    "type": "object"
+  },
+  "done": {
+    "additionalProperties": false,
+    "properties": {
+      "finish_reason": {
+        "enum": [
+          "stop",
+          "refusal",
+          "length",
+          "retrieval_only"
+        ],
+        "title": "Finish Reason",
+        "type": "string"
+      },
+      "verification": {
+        "anyOf": [
+          {
+            "const": "partial",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Verification"
+      }
+    },
+    "required": [
+      "finish_reason"
+    ],
+    "title": "Done",
+    "type": "object"
+  },
+  "error": {
+    "additionalProperties": false,
+    "properties": {
+      "code": {
+        "title": "Code",
+        "type": "string"
+      },
+      "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "code",
+      "retryable"
+    ],
+    "title": "ErrorPayload",
+    "type": "object"
+  },
+  "meta": {
+    "additionalProperties": false,
+    "properties": {
+      "as_of": {
+        "format": "date",
+        "title": "As Of",
+        "type": "string"
+      },
+      "conversation_id": {
+        "format": "uuid",
+        "title": "Conversation Id",
+        "type": "string"
+      },
+      "message_id": {
+        "format": "uuid",
+        "title": "Message Id",
+        "type": "string"
+      },
+      "retrieval_degraded": {
+        "title": "Retrieval Degraded",
+        "type": "boolean"
+      },
+      "turn_id": {
+        "format": "uuid",
+        "title": "Turn Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "turn_id",
+      "message_id",
+      "conversation_id",
+      "as_of",
+      "retrieval_degraded"
+    ],
+    "title": "Meta",
+    "type": "object"
+  },
+  "refusal": {
+    "additionalProperties": false,
+    "properties": {
+      "reason": {
+        "enum": [
+          "NO_FIRM_DOCUMENTATION",
+          "INSUFFICIENT_CONTEXT",
+          "UNVERIFIED",
+          "POLICY"
+        ],
+        "title": "Reason",
+        "type": "string"
+      }
+    },
+    "required": [
+      "reason"
+    ],
+    "title": "Refusal",
+    "type": "object"
+  },
+  "status": {
+    "$defs": {
+      "SourceRef": {
+        "additionalProperties": false,
+        "properties": {
+          "section_path": {
+            "title": "Section Path",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "section_path"
+        ],
+        "title": "SourceRef",
+        "type": "object"
+      },
+      "StatusFacts": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Answer"
+          },
+          "cached": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cached"
+          },
+          "dropped": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dropped"
+          },
+          "kept": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Kept"
+          },
+          "passages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Passages"
+          },
+          "scored": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scored"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sources"
+          }
+        },
+        "title": "StatusFacts",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "duration_ms": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Duration Ms"
+      },
+      "facts": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StatusFacts"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "stage": {
+        "enum": [
+          "checking",
+          "searching",
+          "reranking",
+          "deciding",
+          "answering",
+          "verifying"
+        ],
+        "title": "Stage",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "start",
+          "done",
+          "skipped",
+          "failed"
+        ],
+        "title": "State",
+        "type": "string"
+      }
+    },
+    "required": [
+      "stage",
+      "state"
+    ],
+    "title": "Status",
+    "type": "object"
+  }
+}
