@@ -33,11 +33,11 @@ x-backend-env: &backend-env
   MODEL_RETIRE_WARN_DAYS:
   VOYAGE_API_KEY:
   VOYAGE_BASE_URL:
-  VOYAGE_MAX_ATTEMPTS:
-  VOYAGE_BACKOFF_MS:
   EMBED_MODEL:
   EMBED_DIM:
   EMBED_BATCH_SIZE:
+  EMBED_MAX_ATTEMPTS:
+  EMBED_BACKOFF_MS:
   EMBED_QUERY_TIMEOUT_MS:
   EMBED_DOCUMENT_TIMEOUT_S:
   PERSIST_BUCKET:
@@ -148,7 +148,7 @@ services:
       DEGRADE_MODEL: ${DEGRADE_MODEL:-gpt-6-luna}
       AUX_MODEL: ${AUX_MODEL:-gpt-6-luna}
       OFFLINE_MODEL: ${OFFLINE_MODEL:-gpt-6.2-sol}
-      EMBED_MODEL: text-embedding-3-small
+      EMBED_MODEL: ${EMBED_MODEL:-text-embedding-3-small}
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 5s

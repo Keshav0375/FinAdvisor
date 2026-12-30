@@ -39,6 +39,7 @@ rate=${KONG_LLM_RATE_LIMIT_PER_MINUTE:-600}
 case "$rate" in *[!0-9]* | 0*) fail "KONG_LLM_RATE_LIMIT_PER_MINUTE is not a positive whole number" ;; esac
 embed=${EMBED_MODEL:-text-embedding-3-small}
 check_chars EMBED_MODEL "$embed"
+case "$embed" in *__*) fail "EMBED_MODEL holds __, which marks a template placeholder" ;; esac
 
 # Test stub only: scheme, host and optional port; anything else could rewrite the config.
 upstream=${OPENAI_UPSTREAM_URL:-}
@@ -47,10 +48,14 @@ if [ -n "$upstream" ]; then
   host=${host#https://}
   case "$upstream" in http://* | https://*) ;; *) host= ;; esac
   case "$host" in '' | *[!A-Za-z0-9._:-]*) fail "OPENAI_UPSTREAM_URL is not http(s)://host[:port]" ;; esac
+  case "$upstream" in *__*) fail "OPENAI_UPSTREAM_URL holds __, which marks a template placeholder" ;; esac
 fi
 
 # request-transformer writes the header it adds, key included, to the debug log.
-[ "${KONG_LOG_LEVEL:-}" != debug ] || fail "KONG_LOG_LEVEL=debug would log the OpenAI key"
+case "${KONG_LOG_LEVEL:-notice}" in
+  info | notice | warn | error | crit | alert | emerg) ;;
+  *) fail "KONG_LOG_LEVEL is not info, notice, warn, error, crit, alert or emerg; debug would log the OpenAI key" ;;
+esac
 
 set -- -e '/^#/d' \
   -e "s|__CHAT_BASE__|${upstream:-https://api.openai.com}|g" \

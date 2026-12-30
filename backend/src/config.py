@@ -160,17 +160,18 @@ class Settings(BaseSettings):
     principal_cache_ttl_s: float = _env("PRINCIPAL_CACHE_TTL_S", default=60.0, ge=0)
     principal_cache_max_entries: int = _env("PRINCIPAL_CACHE_MAX_ENTRIES", default=1024, gt=0)
 
-    # Voyage embeddings (arch 11.2, 12.6). The key is optional, so boot works without it; an embed
-    # that needs a live call then raises EmbedUnavailable.
+    # Voyage is rerank only until E2-T9. The key is optional, so boot works without it; without the
+    # key rerank keeps the RRF order.
     voyage_api_key: SecretStr | None = _env("VOYAGE_API_KEY", default=None)
     voyage_base_url: str = _env("VOYAGE_BASE_URL", default="https://api.voyageai.com/v1")
-    # Calls per request in total (429, 5xx, transport errors); backoff doubles, with jitter.
-    voyage_max_attempts: int = _env("VOYAGE_MAX_ATTEMPTS", default=3, ge=1, le=10)
-    voyage_backoff_ms: int = _env("VOYAGE_BACKOFF_MS", default=100, ge=0)
-    embed_model: str = _env("EMBED_MODEL", default="voyage-4")
+    # Embeddings through Kong /llm/embeddings (ADR-056); api and kong read the same EMBED_MODEL.
+    embed_model: str = _env("EMBED_MODEL", default="text-embedding-3-small")
     embed_dim: int = _env("EMBED_DIM", default=1024, gt=0)
     embed_batch_size: int = _env("EMBED_BATCH_SIZE", default=64, ge=1, le=1000)
-    # Both ASSUMPTIONS, not measured (spike S-V1): the query limit covers the whole call with its
+    # Calls per request in total (429, 5xx, transport errors); backoff doubles, with jitter.
+    embed_max_attempts: int = _env("EMBED_MAX_ATTEMPTS", default=3, ge=1, le=10)
+    embed_backoff_ms: int = _env("EMBED_BACKOFF_MS", default=100, ge=0)
+    # Both ASSUMPTIONS, not measured: the query limit covers the whole call with its
     # retries (arch 12.2 stage 5, p95); the document limit covers one batch with its retries.
     embed_query_timeout_ms: int = _env("EMBED_QUERY_TIMEOUT_MS", default=350, gt=0)
     embed_document_timeout_s: float = _env("EMBED_DOCUMENT_TIMEOUT_S", default=30.0, gt=0)
@@ -215,6 +216,7 @@ class Settings(BaseSettings):
         "db_host",
         "db_name",
         "db_user",
+        "embed_model",
         "rerank_model",
         "answer_model",
         "degrade_model",
