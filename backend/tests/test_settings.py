@@ -19,22 +19,18 @@ REQUIRED_KEYS = [
     "DB_USER",
     "DB_POOL_SIZE",
     "DB_STATEMENT_TIMEOUT_MS",
+    "KONG_LLM_API_KEY",
 ]
 
-SECRET_KEYS = ["DB_PASSWORD"]
+SECRET_KEYS = ["DB_PASSWORD", "KONG_LLM_API_KEY"]
 
 # Keys of .env.example that only the kong container reads; Settings never sees them.
 KONG_ONLY_KEYS = {
     "OPENAI_API_KEY",
-    "KONG_LLM_API_KEY",
     "KONG_LLM_API_KEY_NEXT",
     "KONG_OFFLINE_ROUTE_ENABLED",
     "OPENAI_UPSTREAM_URL",
     "KONG_LLM_RATE_LIMIT_PER_MINUTE",
-    "ANSWER_MODEL",
-    "DEGRADE_MODEL",
-    "AUX_MODEL",
-    "OFFLINE_MODEL",
 }
 
 
@@ -91,7 +87,9 @@ class TestRequiredKeys:
         monkeypatch.setenv("DB_PASSWORD", "x")
         assert build().db_password.get_secret_value() == "x"
 
-    @pytest.mark.parametrize("key", ["DB_POOL_SIZE", "DB_STATEMENT_TIMEOUT_MS"])
+    @pytest.mark.parametrize(
+        "key", ["DB_POOL_SIZE", "DB_STATEMENT_TIMEOUT_MS", "ANSWER_MAX_COMPLETION_TOKENS"]
+    )
     def test_non_positive_int_rejected(self, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
         monkeypatch.setenv(key, "0")
         with pytest.raises(ValidationError) as exc:
@@ -135,36 +133,21 @@ class TestLangfuse:
 
 
 class TestModels:
-    def test_defaults(self) -> None:
-        settings = build()
-        assert settings.llm_model_answer == "claude-sonnet-5-5"
-        assert settings.llm_model_aux == "claude-haiku-5-5"
-        assert settings.llm_model_judge == "claude-haiku-5-5"
-        assert settings.llm_model_fallback == "claude-sonnet-4-6"
-        assert settings.llm_fallback_enabled is False
-        assert settings.anthropic_base_url == "https://api.anthropic.com"
-
-    def test_judge_equal_to_answer_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("LLM_MODEL_JUDGE", "claude-sonnet-5-5")
-        with pytest.raises(ValidationError) as exc:
-            build()
-        assert "LLM_MODEL_JUDGE" in str(exc.value)
-
     def test_validation_error_does_not_echo_secrets(
         self, monkeypatch: pytest.MonkeyPatch, settings_env: dict[str, str]
     ) -> None:
-        monkeypatch.setenv("LLM_MODEL_JUDGE", "claude-sonnet-5-5")
+        monkeypatch.setenv("LANGFUSE_ENABLED", "true")
         with pytest.raises(ValidationError) as exc:
             build()
         for key in SECRET_KEYS:
             assert settings_env[key] not in str(exc.value)
 
 
-class TestAnthropicBaseUrl:
+class TestVoyageBaseUrl:
     @pytest.mark.parametrize(
         "url",
         [
-            "https://api.anthropic.com",
+            "https://api.voyageai.com",
             "https://egress.example.com/proxy",
             "http://localhost",
             "http://localhost:8080",
@@ -173,31 +156,92 @@ class TestAnthropicBaseUrl:
         ],
     )
     def test_accepted(self, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
-        monkeypatch.setenv("ANTHROPIC_BASE_URL", url)
-        assert build().anthropic_base_url == url
+        monkeypatch.setenv("VOYAGE_BASE_URL", url)
+        assert build().voyage_base_url == url
 
     @pytest.mark.parametrize(
         "url",
         [
             "http://example.com",
-            "http://api.anthropic.com",
+            "http://api.voyageai.com",
             "http://localhost.evil.com",
             "ftp://localhost",
-            "api.anthropic.com",
+            "api.voyageai.com",
             "https://",
-            "https://user:s3cret-pw@api.anthropic.com",
-            "https://user@api.anthropic.com",
+            "https://user:s3cret-pw@api.voyageai.com",
+            "https://user@api.voyageai.com",
             "http://user:s3cret-pw@localhost",
         ],
     )
     def test_rejected_names_var_and_hides_value(
         self, monkeypatch: pytest.MonkeyPatch, url: str
     ) -> None:
-        monkeypatch.setenv("ANTHROPIC_BASE_URL", url)
+        monkeypatch.setenv("VOYAGE_BASE_URL", url)
         with pytest.raises(ValidationError) as exc:
             build()
-        assert "ANTHROPIC_BASE_URL" in str(exc.value)
+        assert "VOYAGE_BASE_URL" in str(exc.value)
         assert "s3cret-pw" not in str(exc.value)
+
+
+def _env_example() -> dict[str, str]:
+    lines = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if "=" in line and line[0] != "#")
+
+
+def test_model_id_defaults() -> None:
+    settings = build()
+    defaults = {
+        "ANSWER_MODEL": "gpt-6.1-terra",
+        "DEGRADE_MODEL": "gpt-6-luna",
+        "AUX_MODEL": "gpt-6-luna",
+        "OFFLINE_MODEL": "gpt-6.2-sol",
+    }
+    assert {key: getattr(settings, key.lower()) for key in defaults} == defaults
+    example = _env_example()
+    assert {key: example[key] for key in defaults} == defaults
+    assert settings.llm_reasoning_effort == "none"
+    assert settings.offline_reasoning_effort == "low"
+    assert settings.answer_max_completion_tokens == 1200
+
+
+def test_env_example_kong_url() -> None:
+    assert _env_example()["KONG_LLM_BASE_URL"] == "http://localhost:8100/llm"
+
+
+@pytest.mark.parametrize(
+    ("url", "boots"),
+    [
+        ("http://localhost:8100/llm", True),
+        ("http://kong:8000/llm", True),
+        ("http://internal-demo-123.us-east-1.elb.amazonaws.com/llm", True),
+        ("https://example.com/llm", True),
+        ("http://example.com/llm", False),
+        ("http://demo-123.us-east-1.elb.amazonaws.com/llm", False),
+        ("http://kong.example.com/llm", False),
+        ("http://127.0.0.1:8100/llm", False),
+        ("http://internal-x.elb.amazonaws.com.evil.com/llm", False),
+        ("https://u:s3cret-pw@kong/llm", False),
+    ],
+)
+def test_kong_url_http_hosts(monkeypatch: pytest.MonkeyPatch, url: str, boots: bool) -> None:
+    monkeypatch.setenv("KONG_LLM_BASE_URL", url)
+    if boots:
+        assert build().kong_llm_base_url == url
+        return
+    with pytest.raises(ValidationError) as exc:
+        build()
+    message = str(exc.value)
+    assert "KONG_LLM_BASE_URL" in message
+    assert url not in message and "s3cret-pw" not in message
+
+
+@pytest.mark.parametrize("value", ["key\nsecond-line", "kéy-value"])
+def test_bad_kong_key_rejected(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("KONG_LLM_API_KEY", value)
+    with pytest.raises(ValidationError) as exc:
+        build()
+    assert "KONG_LLM_API_KEY" in str(exc.value)
+    assert "second-line" not in str(exc.value) and "kéy" not in str(exc.value)
 
 
 class TestDsn:
@@ -235,7 +279,7 @@ class TestBootFailure:
     def test_missing_db_password_fails_boot(
         self, tmp_path: Path, settings_env: dict[str, str]
     ) -> None:
-        absent = {"DB_PASSWORD", "ANTHROPIC_API_KEY"}
+        absent = {"DB_PASSWORD"}
         env = {k: v for k, v in os.environ.items() if k not in absent}
         env.update({k: v for k, v in settings_env.items() if k not in absent})
         # cwd is an empty dir so no backend/.env can supply the key.
@@ -258,7 +302,6 @@ class TestBootFailure:
         )
         assert result.returncode != 0
         assert "DB_PASSWORD" in result.stderr
-        assert "ANTHROPIC_API_KEY" not in result.stderr
         for key, value in settings_env.items():
             if key in SECRET_KEYS:
                 assert value not in result.stderr

@@ -14,19 +14,28 @@ from pydantic import ValidationError
 
 from src.api import probes
 from src.api.probes import ReadinessCache
-from src.config import Settings
+from src.config import LIFECYCLE_TABLE, ModelLifecycle, Settings
 from src.db.rls import UnsafeRoleError
 from src.main import create_app, lifespan
 
 DB_HOST = "db.test.invalid"
-RETIRED_ID = "claude-sonnet-4-20250514"
-DEPRECATED_ID = "claude-haiku-4-5"
-RETIRING_ID = "claude-sonnet-4-5"
+RETIRED_ID, RETIRING_ID, DEPRECATED_ID = "test-retired", "test-retiring", "test-deprecated"
 SECRET_MARKER = "boom-secret-marker-7731"  # gitleaks:allow
 
 
 SLOW_YIELDS = 50
 CONCURRENT_CALLS = 10
+
+
+@pytest.fixture(autouse=True)
+def _lifecycle_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Invented rows, so no real model's dates can change a result.
+    for row in (
+        ModelLifecycle(RETIRED_ID, retires=date(2026, 6, 15)),
+        ModelLifecycle(RETIRING_ID, retires=date(2026, 11, 30)),
+        ModelLifecycle(DEPRECATED_ID, deprecated_since=date(2026, 10, 15)),
+    ):
+        monkeypatch.setitem(LIFECYCLE_TABLE, row.model, row)
 
 
 class StubSession:
@@ -109,7 +118,7 @@ async def test_readyz_ok_with_stub_db_and_default_models(client_for: Any) -> Non
 async def test_readyz_fails_on_retired_model_and_healthz_stays_up(
     client_for: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LLM_MODEL_ANSWER", RETIRED_ID)
+    monkeypatch.setenv("ANSWER_MODEL", RETIRED_ID)
     client, _ = client_for("ok")
     response = await client.get("/readyz")
     assert response.status_code == 503
@@ -124,7 +133,7 @@ async def test_readyz_fails_on_retired_model_and_healthz_stays_up(
 async def test_readyz_ok_when_model_only_deprecated(
     client_for: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LLM_MODEL_AUX", DEPRECATED_ID)
+    monkeypatch.setenv("AUX_MODEL", DEPRECATED_ID)
     client, _ = client_for("ok")
     response = await client.get("/readyz")
     assert response.status_code == 200
@@ -169,7 +178,7 @@ async def test_readyz_db_timeout_fails_fast(
 async def test_readyz_reports_both_failures(
     client_for: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LLM_MODEL_ANSWER", RETIRED_ID)
+    monkeypatch.setenv("ANSWER_MODEL", RETIRED_ID)
     client, _ = client_for("raise")
     response = await client.get("/readyz")
     assert response.status_code == 503
@@ -267,7 +276,7 @@ async def test_readyz_model_check_uses_utc_today(
     monkeypatch: pytest.MonkeyPatch, today: date, expected_status: int
 ) -> None:
     # RETIRING_ID retires 2026-11-30: fine in January, retiring_soon in mid-November.
-    monkeypatch.setenv("LLM_MODEL_ANSWER", RETIRING_ID)
+    monkeypatch.setenv("ANSWER_MODEL", RETIRING_ID)
     monkeypatch.setattr(probes, "_utc_today", lambda: today)
     app, _ = _app_with("ok")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -283,7 +292,7 @@ def test_utc_today_is_a_utc_date() -> None:
 async def test_app_starts_with_retired_model_and_readyz_reports_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LLM_MODEL_ANSWER", RETIRED_ID)
+    monkeypatch.setenv("ANSWER_MODEL", RETIRED_ID)
     app = create_app()
     factory = StubFactory("ok")
     with (

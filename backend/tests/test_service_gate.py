@@ -50,6 +50,8 @@ ADDED_INTEGRATION = {
     "integration/test_rls_roles.py": 22,
     "integration/test_wrong_cell.py": 2,
     "integration/test_principal.py": 6,
+    # The LLM gateway against a stub Kong (E2-T6).
+    "integration/test_llm_gateway_stub_kong.py": 1,
 }
 # Marked `compose_only` (E0-T15): selected only with KAFKA_COMPOSE=1, deselected (not skipped) else.
 COMPOSE_ONLY_INTEGRATION = {"integration/test_kafka_stopped_fixture.py": 2}
@@ -400,7 +402,6 @@ def test_demo_env_file_boots_settings_without_real_secrets(
     for key, value in values.items():
         monkeypatch.setenv(key, value)
     Settings(_env_file=None)  # type: ignore[call-arg]
-    assert "ANTHROPIC_API_KEY" not in values
     assert values["DB_PORT"] == values["POSTGRES_HOST_PORT"]
     # The broker's in-network (19092) and controller (29093) listeners already use these ports.
     assert values["KAFKA_HOST_PORT"] not in {"19092", "29093"}
