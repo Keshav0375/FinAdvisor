@@ -67,7 +67,7 @@ def test_allowlisted_paths_pass(tmp_path: Path) -> None:
         tmp_path,
         {
             "tests/compose/check_compose.sh": "litellm\n",
-            ".github/workflows/ci.yml": "LiteLLM\n",
+            ".github/workflows/ci-backend.yml": "LiteLLM\n",
             "tests/ci/test_ci_workflow.py": "LiteLLM\n",
             "backend/src/main.py": "print('ok')\n",
         },

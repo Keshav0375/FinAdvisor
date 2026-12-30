@@ -1,34 +1,40 @@
 # CI
 
-Workflow: `.github/workflows/ci.yml` (name `CI`). Runs on every pull request to `main`
-or `master` (the v3 build branch) and every push to either. Token is read-only
-(`permissions: contents: read`), a newer push cancels the superseded run of the same pull request, every action is pinned to a full commit SHA with its tag in
-a comment, and no job reads a repository secret: all test credentials are throwaway values built
-inside the workflow (the integration database password is `ci-<run_id>-<run_attempt>`).
+Three workflows in `.github/workflows/`: `ci-backend.yml` (`ci-backend`), `ci-security.yml`
+(`ci-security`) and `ci-compose.yml` (`ci-compose`). Each runs on every pull request to `main` or
+`master` (the v3 build branch) and every push to either; `ci-security` also runs weekly. None has a
+path filter, so a required check always starts, and each ends in one gate check. Token is read-only
+(`permissions: contents: read`), a newer push cancels the superseded run of the same pull request,
+every action is pinned to a full commit SHA with its tag in a comment, and no job reads a repository
+secret: all test credentials are throwaway values built inside the workflow (the integration
+database password is `ci-<run_id>-<run_attempt>`).
 
-Making these jobs required checks is a branch-protection setting on GitHub, not a file in the repo.
+Making a check required is a GitHub setting; see [Gates and branch rules](#gates-and-branch-rules).
 
 ## Jobs
 
-| Job | What it runs |
-| --- | --- |
-| `backend-static` | `poetry check --lock`, `poetry install --with dev` from `backend/poetry.lock`, `ruff check`, `ruff format --check`, `mypy src/`, `python -m src.model_lifecycle` (E0-T4, default env), `scripts/fit_gate.py --check` and `scripts/check_gate_committed.py` (E1-T8, confidence gate thresholds; they are fitted on a DEMO set until E5-T3), the ADR-005 gateway policy check in `scripts/` (E0-T6), then `python -m unittest discover -s tests/ci` (the tests of the CI scripts and of this workflow) |
-| `backend-unit` | same install, `pytest -m "not integration"` |
-| `backend-integration` | service containers `pgvector/pgvector:0.8.5-pg17` and `apache/kafka:4.4.0` (health checks, so the job waits for healthy), `postgresql-client-17` (from the PostgreSQL apt repository), `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh` |
-| `compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
-| `pip-audit` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
-| `gitleaks` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
-| `trivy` | `trivy fs` (lockfiles, Dockerfiles), then `trivy image` of the backend `runtime` target, both with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
+| Job | Workflow | What it runs |
+| --- | --- | --- |
+| `backend-static` | `ci-backend` | `poetry check --lock`, `poetry install --with dev` from `backend/poetry.lock`, `ruff check`, `ruff format --check`, `mypy src/`, `python -m src.model_lifecycle` (E0-T4, default env), `scripts/fit_gate.py --check` and `scripts/check_gate_committed.py` (E1-T8, confidence gate thresholds; they are fitted on a DEMO set until E5-T3), the ADR-005 gateway policy check in `scripts/` (E0-T6), then `python -m unittest discover -s tests/ci` (the tests of the CI scripts and of the workflows), then the import border test `tests/unit/test_import_rules.py` (arch 17.2) |
+| `backend-unit` | `ci-backend` | same install, `pytest -m "not integration"` |
+| `backend-integration` | `ci-backend` | service containers `pgvector/pgvector:0.8.5-pg17` and `apache/kafka:4.4.0` (health checks, so the job waits for healthy), `postgresql-client-17` (from the PostgreSQL apt repository), `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh` |
+| `compose` | `ci-compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
+| `pip-audit` | `ci-security` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
+| `gitleaks` | `ci-security` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
+| `trivy` | `ci-security` | `trivy fs` (lockfiles, Dockerfiles), then `trivy image` of the backend `runtime` target, both with `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` (E0-T14) |
+| `backend-gate` | `ci-backend` | `.github/scripts/ci_gate.py results`: passes only if every other job of the file succeeded |
+| `security-gate` | `ci-security` | `.github/scripts/ci_gate.py results`: passes only if every other job of the file succeeded |
+| `compose-gate` | `ci-compose` | `.github/scripts/ci_gate.py results`: passes only if every other job of the file succeeded |
 
 Tool versions (Python 3.12, Poetry 2.1.2, and the pinned pip-audit, poetry-plugin-export,
-gitleaks and trivy) live in the workflow-level `env`. The gitleaks and trivy binaries are downloaded
+gitleaks and trivy) live in the workflow-level `env`; each workflow holds its own. The gitleaks and trivy binaries are downloaded
 from the vendor release and checked against a SHA-256 in the same block; to bump one, change the
 version and the checksum together. Out of scope here: deploy and WIF (E10), the eval gate (E7), SBOM
 and image signing.
 
 ## Security jobs (E0-T14)
 
-Any finding fails the job. Exceptions are written down with a reason and an expiry date:
+They live in `ci-security.yml`. Any finding fails the job. Exceptions are written down with a reason and an expiry date:
 
 - `.gitleaks.toml` extends the default rules and allowlists one test fixture (the probe marker in `backend/tests/test_probes.py`) by its exact value and path.
   There is no `.gitleaksignore`.
@@ -39,7 +45,7 @@ Any finding fails the job. Exceptions are written down with a reason and an expi
 - Base images stay pinned by digest. A digest bump is the fix for an image finding.
 
 Run them locally with the same commands as the jobs (`gitleaks`, `trivy` and `pip-audit` at the versions
-in the workflow `env`):
+in the `env` of `ci-security.yml`):
 
 ```
 gitleaks git --log-opts=HEAD --config .gitleaks.toml
@@ -71,13 +77,18 @@ Run on 2026-12-20, draft pull requests #453 to #456, all closed after the runs.
 - `scripts/check_no_skips.sh <log>` fails when the pytest summary of the integration run shows
   `skipped`, `failed` or `error`, or no passed test. A skipped integration test means a service was
   missing and the run proved nothing.
-- `tests/ci/` holds stdlib-only tests for both scripts and for the workflow policy (pinned SHAs,
-  lockfile installs, job list, one postgres image, matching password expressions). Run them with
+- `.github/scripts/ci_gate.py` (stdlib only): `results` is what the gate jobs run; `changed` (which
+  pull requests need the backend jobs) is not used by any workflow until the path skip lands.
+- `.github/scripts/branch_rules.py` (stdlib only, calls `gh api`): the branch rules, run by hand
+  (below).
+- `tests/ci/` holds stdlib-only tests for these scripts, for the workflow policy (pinned SHAs,
+  lockfile installs, job list, one postgres image, matching password expressions) and for the
+  workflow rules (gate `needs`, no path filter, unique job names). Run them with
   `python -m unittest discover -s tests/ci -p "test_*.py" -v`.
 
 ## Negative controls
 
-Each is done once on a throwaway branch from the PR branch: push, open or look at the `CI` run, record
+Each is done once on a throwaway branch from the PR branch: push, open or look at the workflow run, record
 the run link in the table below, then delete the branch. Nothing is merged.
 
 | Control | Change on the throwaway branch | Expected |
@@ -109,10 +120,33 @@ the default env and 1 with `LLM_MODEL_ANSWER=claude-sonnet-4-20250514`; `check_p
 against `pgvector/pgvector:0.8.5-pg16` and `tests/ci/test_check_pg_major.py` covers 180001 (exit 1)
 and an `-pg18` image (exit 1).
 
+## Gates and branch rules
+
+- Required checks: `ticket-title`, `backend-gate`, `security-gate` and `compose-gate`; `main` has
+  no `ticket-title`, because `pr-ticket.yml` runs only for pull requests into `master`. A pull
+  request is required with 0 approvals, rules apply to administrators, no force push, no deletion.
+  Until the owner runs the script, the old job names stay required and still report.
+- Owner step, once, after the merge and a green run of the three gates:
+
+  ```
+  python3 .github/scripts/branch_rules.py
+  gh api repos/Keshav0375/FinAdvisor/branches/master/protection
+  gh api repos/Keshav0375/FinAdvisor/branches/main/protection
+  ```
+
+  Later gates are added to `REQUIRED_CHECKS` and the script is run again, until E7-T4 takes the
+  rules over.
+- Once the rules are on, a pull request into `main` can merge only if the three new workflow files
+  are part of its merge result, because `main` still has the old workflow and administrators cannot
+  bypass. A pull request from `master` brings them. Open pull requests update from `master` first.
+  Direct pushes to `master` and `main` are rejected.
+- GitHub runs `schedule` only on the default branch, `main`. The weekly security scan stays
+  inactive until `ci-security.yml` is on `main`, and then scans `main`.
+
 ## PR gate time
 
-The whole gate must stay under 12 minutes (architecture 7.4, tier PR). Measure a green `CI` run on a
-pull request with:
+The whole gate must stay under 12 minutes (architecture 7.4, tier PR). Measure a green run of each of the
+three workflows on a pull request (the gate time is the slowest) with:
 
 ```
 gh run view <run-id> --json createdAt,updatedAt
