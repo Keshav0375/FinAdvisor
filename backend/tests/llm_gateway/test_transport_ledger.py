@@ -6,6 +6,7 @@ Expected tokens and costs are literals, or computed from the bytes the client re
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import json
 from collections.abc import AsyncIterator, Callable, Iterator, MutableMapping
@@ -22,6 +23,7 @@ from structlog.testing import capture_logs
 
 from src.llm_gateway import meter
 from src.llm_gateway import transport as transport_module
+from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from tests.helpers.http_replay import replay  # noqa: F401  (fixture)
@@ -138,7 +140,9 @@ async def test_stream_and_post_json_append(
         with structlog.contextvars.bound_contextvars(
             request_id="other", tenant_id=OTHER_ID, turn_id=OTHER_ID
         ):
-            await collect(LLMGateway(transport, settings), make_request(settings))
+            await collect(
+                LLMGateway(transport, settings, AlwaysAllowBudget()), make_request(settings)
+            )
         await drain(transport)
 
     usages = [
@@ -176,7 +180,9 @@ async def test_interrupted_stream_upper_bound(
     async with build_http_client() as http:
         http.event_hooks["request"].append(keep)
         transport = KongTransport(settings, http, ledger)
-        events = await collect(LLMGateway(transport, settings), make_request(settings))
+        events = await collect(
+            LLMGateway(transport, settings, AlwaysAllowBudget()), make_request(settings)
+        )
         await drain(transport)
 
     assert events[-1] == error("UPSTREAM_INTERRUPTED")
@@ -372,6 +378,22 @@ async def test_consumer_closes_keeps_one_row(logs: Logs, stop_at: str, estimated
     await drain(gateway._transport)
 
     assert [r["estimated"] for r in ledger.rows] == [estimated]
+
+
+async def test_aclosing_writes_the_row_before_exit(logs: Logs) -> None:
+    settings = build_settings()
+    ledger = FakeLedger()
+    response = ok()
+    gateway = gateway_over(settings, lambda _: response, ledger)
+
+    async with contextlib.aclosing(gateway.stream(make_request(settings))) as events:
+        async for event in events:
+            if event.type == "done":
+                break
+    await drain(gateway._transport)
+
+    assert response.is_closed
+    assert [r["estimated"] for r in ledger.rows] == [False]
 
 
 async def test_close_failure_still_appends(logs: Logs) -> None:

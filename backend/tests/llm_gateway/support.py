@@ -7,7 +7,7 @@ import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import httpx
@@ -16,6 +16,9 @@ from src.config import Settings
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport
 from src.llm_gateway.types import GatewayPassage, GatewayRequest
+
+if TYPE_CHECKING:
+    from src.llm_gateway.budget import Budget
 
 CHUNK_1 = "11111111-1111-1111-1111-111111111111"
 CHUNK_2 = "22222222-2222-2222-2222-222222222222"
@@ -252,9 +255,14 @@ def gateway_over(
     settings: Settings,
     handler: Callable[[httpx.Request], Any],
     ledger: FakeLedger | None = None,
+    budget: Budget | None = None,
 ) -> LLMGateway:
+    # Imported here: other test folders import this module and need no budget.
+    from src.llm_gateway.budget import AlwaysAllowBudget
+
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return LLMGateway(KongTransport(settings, http, ledger or FakeLedger()), settings)
+    transport = KongTransport(settings, http, ledger or FakeLedger())
+    return LLMGateway(transport, settings, budget or AlwaysAllowBudget())
 
 
 async def collect(gateway: LLMGateway, request: GatewayRequest) -> list[Event]:

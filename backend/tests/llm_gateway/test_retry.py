@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from src.config import Settings
+from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KONG_MAX_BODY_BYTES, KongTransport, build_http_client
 from tests.llm_gateway.support import (
@@ -165,6 +166,54 @@ async def test_response_closed_when_consumer_stops_early() -> None:
     assert response.is_closed
 
 
+class Hangs(httpx.AsyncByteStream):
+    """Yields a token (no event yet), then waits; closing it fails."""
+
+    def __init__(self, reading: asyncio.Event) -> None:
+        self.reading = reading
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield chunk({"content": HEAD})
+        self.reading.set()
+        await asyncio.Event().wait()
+
+    async def aclose(self) -> None:
+        raise httpx.ReadError("close failed")
+
+
+@pytest.mark.parametrize("how", ["cancel", "deadline"])
+async def test_cancel_survives_a_failing_close(how: str) -> None:
+    settings = build_settings()
+    reading = asyncio.Event()
+    calls = 0
+    deadline = asyncio.timeout(None)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, headers=HEADERS, stream=Hangs(reading)) if calls == 1 else ok()
+
+    async def consume() -> object:
+        if how == "deadline":
+            async with deadline:
+                return await collect(gateway_over(settings, handler), make_request(settings))
+        return await collect(gateway_over(settings, handler), make_request(settings))
+
+    task = asyncio.create_task(consume())
+    async with asyncio.timeout(5):
+        await reading.wait()
+    if how == "cancel":
+        task.cancel()
+    else:
+        deadline.reschedule(asyncio.get_running_loop().time())
+    finished, _ = await asyncio.wait({task}, timeout=5)
+
+    assert finished
+    assert calls == 1
+    with pytest.raises(asyncio.CancelledError if how == "cancel" else TimeoutError):
+        await task
+
+
 async def test_client_has_no_transport_retries() -> None:
     async with build_http_client() as http:
         assert http._transport._pool._retries == 0  # type: ignore[attr-defined]
@@ -186,7 +235,8 @@ async def _events_over_real_client(settings: Settings, text: str = "Text.") -> l
     request = make_request(settings, passages=[passage("S1", text), passage("S2")])
     async with build_http_client() as http:
         return await collect(
-            LLMGateway(KongTransport(settings, http, FakeLedger()), settings), request
+            LLMGateway(KongTransport(settings, http, FakeLedger()), settings, AlwaysAllowBudget()),
+            request,
         )
 
 
