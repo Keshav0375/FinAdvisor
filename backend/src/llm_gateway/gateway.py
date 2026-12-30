@@ -61,6 +61,7 @@ class LLMGateway:
         retries = 1 if request.role in ("answer", "degrade") else 0
         emitted = False
         while True:
+            reason: int | str | None = None  # a status, once one has been read
             try:
                 async with self._transport.stream(request.role, body) as response:
                     if response.status_code == 200:
@@ -69,12 +70,13 @@ class LLMGateway:
                             yield event
                         return
                     delay = _retry_delay(response)
-                    reason: int | str = response.status_code
+                    reason = response.status_code
             except httpx.RequestError as exc:
                 if emitted:  # an error while closing must never replay an answer
                     return
-                # The class name only: the text of a transport error can hold the key.
-                delay, reason = RETRY_BACKOFF_S, type(exc).__name__
+                if reason is None:  # a failing close must not undo what the status decided
+                    # The class name only: the text of a transport error can hold the key.
+                    delay, reason = RETRY_BACKOFF_S, type(exc).__name__
             if delay is None or not retries:
                 log.warning("llm_call_failed", role=request.role, reason=reason)
                 yield ErrorEvent(code="UNAVAILABLE")

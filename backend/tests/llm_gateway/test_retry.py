@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import httpx
@@ -14,7 +14,10 @@ from src.llm_gateway.transport import KONG_MAX_BODY_BYTES, KongTransport, build_
 from tests.llm_gateway.support import (
     ANSWER,
     HEAD,
+    HEADERS,
     S0,
+    S1,
+    TAIL,
     USAGE_EVENT,
     A,
     B,
@@ -28,6 +31,7 @@ from tests.llm_gateway.support import (
     make_request,
     passage,
     read_head,
+    refusal,
     reply,
     send_stream,
     sse_lines,
@@ -67,16 +71,45 @@ def no_finish_reason() -> httpx.Response:
     return reply(sse_lines([HEAD + S0], finish=None, usage=None))
 
 
+def drop_after_refusal() -> httpx.Response:
+    return reply([chunk({"refusal": "no"})], raises=httpx.RemoteProtocolError("closed"))
+
+
+class CloseFails(httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes) -> None:
+        self._chunks = chunks
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for item in self._chunks:
+            yield item
+
+    async def aclose(self) -> None:
+        raise httpx.ReadError("close failed")
+
+
+def bad_request_close_fails() -> httpx.Response:
+    return httpx.Response(400, stream=CloseFails())
+
+
+def full_answer_close_fails() -> httpx.Response:
+    # The bad bytes after [DONE] leave the body unread, so the close is still ours to make.
+    stream = CloseFails(*sse_lines([ANSWER]), b"\xff\n")
+    return httpx.Response(200, headers=HEADERS, stream=stream)
+
+
 # id -> (role, replies in order, calls, events, minimum gap in seconds)
 CASES: dict[str, tuple[str, list[Reply], int, list[Event], float]] = {
     "500_then_200": ("answer", [status(500), ok], 2, OK, 0.299),
     "503_then_200": ("degrade", [status(503), ok], 2, OK, 0.299),
     "500_500": ("answer", [status(500), status(500)], 2, UNAVAILABLE, 0.299),
     "429_after_1": ("answer", [status(429, **{"retry-after": "1"}), ok], 2, OK, 0.999),
+    "429_after_1.5": ("answer", [status(429, **{"retry-after": "1.5"}), ok], 2, OK, 1.499),
+    "429_negative": ("answer", [status(429, **{"retry-after": "-1"})], 1, UNAVAILABLE, 0),
     "429_after_5": ("answer", [status(429, **{"retry-after": "5"})], 1, UNAVAILABLE, 0),
     "429_no_header": ("answer", [status(429)], 1, UNAVAILABLE, 0),
     "429_not_a_number": ("answer", [status(429, **{"retry-after": "soon"})], 1, UNAVAILABLE, 0),
     "400": ("answer", [status(400)], 1, UNAVAILABLE, 0),
+    "400_close_fails": ("answer", [bad_request_close_fails], 1, UNAVAILABLE, 0),
     "404": ("answer", [status(404)], 1, UNAVAILABLE, 0),
     "kong_413": ("answer", [status(413)], 1, UNAVAILABLE, 0),
     "307": ("answer", [status(307, location="http://elsewhere/")], 1, UNAVAILABLE, 0),
@@ -89,6 +122,14 @@ CASES: dict[str, tuple[str, list[Reply], int, list[Event], float]] = {
     "drop_before_first_token": ("answer", [drop_before_first_token, ok], 2, OK, 0.299),
     "drop_after_delta": ("answer", [drop_after_delta], 1, INTERRUPTED, 0),
     "no_finish_reason": ("answer", [no_finish_reason], 1, INTERRUPTED, 0),
+    "drop_after_refusal": (
+        "answer",
+        [drop_after_refusal],
+        1,
+        [refusal("POLICY"), error("UPSTREAM_INTERRUPTED")],
+        0,
+    ),
+    "close_fails_after_answer": ("answer", [full_answer_close_fails], 1, OK, 0),
 }
 
 
@@ -109,6 +150,18 @@ async def test_retry_rules(case: str) -> None:
     assert events == expected
     if gap:
         assert times[1] - times[0] >= gap
+
+
+async def test_response_closed_when_consumer_stops_early() -> None:
+    settings = build_settings()
+    response = sse_reply([HEAD + S0, "," + S1 + TAIL])
+    events = gateway_over(settings, lambda _: response).stream(make_request(settings))
+
+    await anext(events)
+    assert not response.is_closed
+    await events.aclose()  # type: ignore[attr-defined]
+
+    assert response.is_closed
 
 
 async def test_client_has_no_transport_retries() -> None:

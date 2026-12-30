@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any, get_args
+
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
@@ -66,6 +68,16 @@ def test_field_names_frozen() -> None:
     assert isinstance(events.validate_python({"type": "done", "stop_reason": "stop"}), DoneEvent)
     degraded = events.validate_python({"type": "degraded", "reason": "retrieval_only"})
     assert isinstance(degraded, DegradedEvent)
+    assert get_args(DegradedEvent.model_fields["reason"].annotation) == (
+        "answer_model_unavailable",
+        "retrieval_only",
+    )
+    assert get_args(DoneEvent.model_fields["stop_reason"].annotation) == (
+        "stop",
+        "refusal",
+        "length",
+        "retrieval_only",
+    )
     assert hasattr(KongPost, "post_json")
 
     fields = request_fields()
@@ -92,3 +104,27 @@ def test_limits() -> None:
         GatewayRequest(**request_fields(surprise=1))
     with pytest.raises(ValidationError):
         request.question = "changed"  # type: ignore[misc]
+
+
+MARKER = "zebra-secret"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"passages": [passage("S1", MARKER)] * 7},
+        {"question": [MARKER]},
+        {"surprise": MARKER},
+    ],
+    ids=["seven_passages", "question_not_a_string", "extra_field"],
+)
+def test_errors_hide_input(overrides: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError) as exc:
+        GatewayRequest(**request_fields(**overrides))
+    assert MARKER not in str(exc.value)
+
+
+def test_passage_errors_hide_input() -> None:
+    with pytest.raises(ValidationError) as exc:
+        passage("S1", [MARKER])  # type: ignore[arg-type]
+    assert MARKER not in str(exc.value)
