@@ -77,6 +77,8 @@ def owner_sql(gen: int, model_id: str, dim: int, *, lock_timeout_ms: int = 2000)
     The first lifts FORCE RLS inside its own transaction, because no policy lets the owner insert.
     It gives up after `lock_timeout_ms` if the table is busy: ROLLBACK, then rerun. Keep it short:
     while it waits for its ACCESS EXCLUSIVE lock, every later flip queues behind it.
+    Queries read this table too (the retriever checks the model), so a waiting or running
+    register step also holds them back.
     The second is CONCURRENTLY, so ingest goes on; if it fails, drop the invalid index and rerun.
     """
     # The values are inlined, so each is checked here.

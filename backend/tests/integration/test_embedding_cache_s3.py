@@ -11,7 +11,9 @@ import pytest
 from moto import mock_aws
 
 from src.config import Settings
-from src.retrieval.embeddings import S3EmbeddingCache, VoyageClient, cache_key
+from src.llm_gateway.transport import KongTransport
+from src.retrieval.embeddings import EmbedClient, S3EmbeddingCache, cache_key
+from tests.llm_gateway.support import FakeLedger, build_settings, drain
 
 pytestmark = pytest.mark.integration
 
@@ -26,7 +28,6 @@ def bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         ("AWS_SECRET_ACCESS_KEY", "testing"),
         ("AWS_DEFAULT_REGION", "us-east-1"),
         ("PERSIST_BUCKET", BUCKET),
-        ("VOYAGE_API_KEY", "unit-voyage-key"),
     ):
         monkeypatch.setenv(key, value)
     with mock_aws():
@@ -37,15 +38,18 @@ def bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 async def embed_in_a_new_process(calls: list[httpx.Request]) -> list[list[float]]:
     """A fresh client, cache and HTTP client, as a second process would build them."""
 
-    def voyage(request: httpx.Request) -> httpx.Response:
+    def kong(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         data = [{"index": 0, "embedding": [0.5] * 1024}]
-        return httpx.Response(200, json={"data": data, "usage": {"total_tokens": 16}})
+        return httpx.Response(200, json={"data": data, "usage": {"prompt_tokens": 16}})
 
-    settings = Settings(_env_file=None)  # type: ignore[call-arg]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(voyage)) as http:
-        client = VoyageClient(settings, http, S3EmbeddingCache(settings))
-        return await client.embed([TEXT], "document")
+    settings = build_settings()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(kong)) as http:
+        transport = KongTransport(settings, http, FakeLedger())
+        client = EmbedClient(settings, transport, S3EmbeddingCache(settings))
+        vectors = await client.embed_documents([TEXT])
+        await drain(transport)
+    return vectors
 
 
 async def test_second_run_zero_calls() -> None:
@@ -59,14 +63,16 @@ async def test_second_run_zero_calls() -> None:
     assert second_calls == []
     assert second == first
     stored = boto3.client("s3").get_object(
-        Bucket=BUCKET, Key=f"embeddings/{cache_key(TEXT, 'voyage-4')}"
+        Bucket=BUCKET, Key=f"embeddings/{cache_key(TEXT, 'text-embedding-3-small', 1024)}"
     )
     assert json.loads(stored["Body"].read()) == first[0]
 
 
 async def test_corrupt_object_is_reembedded() -> None:
     boto3.client("s3").put_object(
-        Bucket=BUCKET, Key=f"embeddings/{cache_key(TEXT, 'voyage-4')}", Body=b"{not json"
+        Bucket=BUCKET,
+        Key=f"embeddings/{cache_key(TEXT, 'text-embedding-3-small', 1024)}",
+        Body=b"{not json",
     )
     calls: list[httpx.Request] = []
 

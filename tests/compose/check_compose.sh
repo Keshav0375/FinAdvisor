@@ -91,6 +91,16 @@ leaked="$(compose -f docker-compose.yml -f "$WORK/leak.yml" config --format json
 if printf '%s' "$leaked" | openai_only_kong 2>/dev/null; then fail "leak self-test: a key in api passed"; fi
 echo "ok: OpenAI key only in kong"
 
+# One EMBED_MODEL for api and kong. Prints the two values only: the config holds the key.
+EMBED_MODEL=probe-embed-model docker compose -p "$PROJECT" --env-file "$ENV_FILE" config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+got = {n: services[n]["environment"].get("EMBED_MODEL") for n in ("api", "kong")}
+if set(got.values()) != {"probe-embed-model"}:
+    sys.exit("EMBED_MODEL: %s" % got)
+' || fail "api and kong do not share EMBED_MODEL"
+echo "ok: api and kong share EMBED_MODEL"
+
 [ "$RUNTIME" = "1" ] || { echo "skipped runtime checks (RUNTIME=0)"; exit 0; }
 
 # Reads `compose ps -a --format json` (one object per line, or one array) on stdin and checks that
@@ -138,10 +148,10 @@ echo "ok: stray listeners untouched"
 
 check_db_name="$(sed -n -e 's/^DB_NAME=//p' "$ENV_FILE" | tail -n 1)"
 version="$(compose exec -T postgres psql -U "$CHECK_DB_USER" -d "$check_db_name" -tAc "select version_num from alembic_version")"
-[ "$version" = "0007" ] || fail "alembic_version is '$version'"
+[ "$version" = "0008" ] || fail "alembic_version is '$version'"
 curl -fsS "http://127.0.0.1:38000/healthz" >/dev/null || fail "/healthz"
 curl -fsS "http://127.0.0.1:38000/readyz" >/dev/null || fail "/readyz"
-echo "ok: alembic 0007, /healthz and /readyz 200"
+echo "ok: alembic 0008, /healthz and /readyz 200"
 
 # A second project on other ports runs side by side.
 sed -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=45432/' \

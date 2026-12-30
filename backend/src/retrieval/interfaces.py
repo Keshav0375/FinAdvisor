@@ -1,11 +1,9 @@
 """Frozen contracts between the retrieval modules (E1-T5 to E1-T10)."""
 
-from typing import Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
-
-InputType = Literal["query", "document"]
 
 
 class EmbedUnavailable(Exception):
@@ -13,7 +11,7 @@ class EmbedUnavailable(Exception):
 
 
 class Embedder(Protocol):
-    async def embed(self, texts: list[str], input_type: InputType) -> list[list[float]]: ...
+    async def embed(self, texts: list[str]) -> list[list[float]]: ...
 
 
 class Passage(BaseModel):

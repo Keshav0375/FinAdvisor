@@ -56,6 +56,9 @@ call. `backend/tests/llm_gateway/test_cassettes.py` replays them under the base 
 - `openai_answer_interrupted` (the body ends mid-answer with no `finish_reason`)
 - `openai_degrade_cited` (URL `/llm/degrade`)
 
+`openai_embeddings` (URL `/llm/embeddings`, hand-made vectors) is replayed by
+`backend/tests/unit/test_embed.py`.
+
 ## Race harness
 
 `run_interleavings(step_a, step_b, n, seed, *, engine, invariant, setup=None, cleanup=None)` in

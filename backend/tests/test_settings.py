@@ -45,6 +45,8 @@ class TestRequiredKeys:
         assert settings.db_pool_size == 5
         assert settings.db_port == 5432
         assert settings.env_profile == "dev"
+        assert settings.embed_model == "text-embedding-3-small"
+        assert (settings.embed_max_attempts, settings.embed_backoff_ms) == (3, 100)
 
     @pytest.mark.parametrize("key", REQUIRED_KEYS)
     def test_missing_key_names_it(self, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
@@ -53,7 +55,7 @@ class TestRequiredKeys:
             build()
         assert key in str(exc.value)
 
-    @pytest.mark.parametrize("key", SECRET_KEYS + ["DB_HOST", "DB_NAME", "DB_USER"])
+    @pytest.mark.parametrize("key", SECRET_KEYS + ["DB_HOST", "DB_NAME", "DB_USER", "EMBED_MODEL"])
     def test_empty_value_rejected(self, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
         monkeypatch.setenv(key, "  ")
         with pytest.raises(ValidationError) as exc:

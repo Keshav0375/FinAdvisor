@@ -326,7 +326,7 @@ DEFAULTS = {
     "tenants.home_cell": "'use1-a'::text",
     "tenants.corpus_epoch": "0",
     "tenants.acl_version": "0",
-    "tenants.active_embed_gen": "1",
+    "tenants.active_embed_gen": "2",
     "tenants.llm_egress_ack": "false",
     "document_versions.scan_passed": "false",
     "conversations.created_at": "now()",
@@ -434,7 +434,7 @@ def _row(table: str, ids: dict[str, uuid.UUID]) -> dict[str, Any]:
             "chunk_hash": "a" * 64,
             "valid_range": _years(2020, 2021),
             "system_range": CURRENT,
-            "embed_gen": 1,
+            "embed_gen": 2,
             "tier_required": 1,
             "jurisdiction": "US",
         },
@@ -551,9 +551,6 @@ def test_all_tables_exist(new_database: Callable[[], str]) -> None:  # noqa: F81
     for table, expected in COLUMNS.items():
         assert columns[table] == expected, table
 
-    assert _scalars_sync(
-        database, "SELECT concat_ws('|', gen, model_id, dim, status) FROM embedding_generations"
-    ) == ["1|voyage-4|1024|active"]
     assert (
         _scalars_sync(
             database, "SELECT relname FROM pg_class WHERE relpersistence = 'u' AND relkind = 'r'"
@@ -612,6 +609,20 @@ def test_keys_checks_and_defaults(database: str) -> None:
     assert nullable == NULLABLE
     assert defaults == DEFAULTS
 
+    assert _scalars_sync(
+        database,
+        "SELECT concat_ws('|', gen, model_id, dim, status) FROM embedding_generations ORDER BY gen",
+    ) == ["1|voyage-4|1024|retired", "2|text-embedding-3-small|1024|active"]
+    assert _scalars_sync(
+        database,
+        "SELECT indexname FROM pg_indexes WHERE indexname = 'chunks_embedding_gen2_hnsw'",
+    ) == ["chunks_embedding_gen2_hnsw"]
+    _execute(
+        database, "INSERT INTO tenants (id, slug, kind) VALUES (gen_random_uuid(), 'new', 'firm')"
+    )
+    new_tenant = "SELECT active_embed_gen FROM tenants WHERE slug = 'new'"
+    assert _scalars_sync(database, new_tenant) == [2]
+
 
 def test_hnsw_and_gin_indexes(database: str) -> None:
     assert _scalars_sync(
@@ -632,6 +643,10 @@ def test_hnsw_and_gin_indexes(database: str) -> None:
     assert "USING hnsw (embedding halfvec_cosine_ops)" in hnsw
     assert "m='16', ef_construction='64'" in hnsw
     assert hnsw.endswith("WHERE ((kind = 'child'::text) AND (embed_gen = 1))")
+    hnsw = indexes["chunks_embedding_gen2_hnsw"]
+    assert "USING hnsw (embedding halfvec_cosine_ops)" in hnsw
+    assert "m='16', ef_construction='64'" in hnsw
+    assert hnsw.endswith("WHERE ((kind = 'child'::text) AND (embed_gen = 2))")
     assert "USING gin (tsv)" in indexes["chunks_tsv_gin"]
     for name, columns in {
         "chunks_document_idx": "(tenant_id, document_id)",
@@ -747,9 +762,9 @@ async def test_bitemporal_constraints(conn: asyncpg.Connection) -> None:
     await _insert(
         conn,
         "embedding_generations",
-        {"gen": 2, "model_id": "next", "dim": 1024, "status": "building"},
+        {"gen": 3, "model_id": "next", "dim": 1024, "status": "building"},
     )
-    await _insert(conn, "chunks", a_first | {"id": uuid.uuid4(), "embed_gen": 2})
+    await _insert(conn, "chunks", a_first | {"id": uuid.uuid4(), "embed_gen": 3})
 
     # Only a child may hold an embedding.
     embed = (

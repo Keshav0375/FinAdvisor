@@ -224,9 +224,12 @@ class WorkflowPolicyTest(unittest.TestCase):
     def test_kong_jobs_run_the_checks(self) -> None:
         block = job_block("kong-config")
         self.assertRegex(block, r"(?m)^    runs-on: ubuntu-24\.04-arm$")
-        self.assertIn('python -m unittest discover -s tests/kong -p "test_*.py"', block)
-        self.assertIn("bash tests/kong/check_kong.sh config", block)
-        self.assertIn("bash tests/kong/check_kong.sh http", job_block("kong-integration"))
+        for job, command in (
+            ("kong-config", 'python -m unittest discover -s tests/kong -p "test_*.py"'),
+            ("kong-config", "bash tests/kong/check_kong.sh config"),
+            ("kong-integration", "bash tests/kong/check_kong.sh http"),
+        ):
+            self.assertRegex(job_block(job), rf"(?m)^      - run: {re.escape(command)}$")
 
     def test_valkey_image_is_digest_pinned_and_matches_compose(self) -> None:
         pattern = r"image: (valkey/valkey:[\w.-]+@sha256:[0-9a-f]{64})"

@@ -1,4 +1,6 @@
-"""Voyage embeddings and rerank over REST; document vectors are cached by sha256 (arch 12.6).
+"""Embeddings through Kong (arch 12.6, ADR-056); Voyage rerank until E2-T9.
+
+Document vectors are cached by sha256, model and dim.
 
 The text of an error holds a status or a class name only: never the key or a response body.
 """
@@ -19,10 +21,13 @@ import structlog
 from botocore.config import Config
 
 from src.config import Settings
-from src.retrieval.interfaces import EmbedUnavailable, InputType
+from src.llm_gateway.types import KongPost
+from src.retrieval.interfaces import EmbedUnavailable
 
 PROVIDER = "voyage"
 CACHE_PREFIX = "embeddings/"
+# The largest halfvec value; the SQL cast refuses a larger one.
+_HALFVEC_MAX = 65504
 
 # (provider, model, tokens) of one live call; the ledger of E2-T3 hangs off it.
 SpendCallback = Callable[[str, str, int], None]
@@ -31,7 +36,7 @@ log = structlog.get_logger()
 
 
 class EmbedDimMismatch(Exception):  # noqa: N818 (the name is the ticket's)
-    """Voyage returned a vector whose length is not EMBED_DIM."""
+    """An embedding vector's length is not EMBED_DIM."""
 
 
 class RerankUnavailable(Exception):  # noqa: N818 (the name is the ticket's)
@@ -48,49 +53,42 @@ async def voyage_post(
     path: str,
     body: dict[str, Any],
     timeout_s: float,
-    max_attempts: int | None = None,
 ) -> Any:
-    """POST `body` to the Voyage endpoint `path` and return the decoded JSON.
+    """POST `body` to the Voyage endpoint `path` once and return the decoded JSON.
 
-    429, 5xx, transport and decoding errors are retried with jittered exponential backoff;
-    `timeout_s` bounds the whole call, retries included. `max_attempts` overrides
-    VOYAGE_MAX_ATTEMPTS. Raises VoyageError.
+    `timeout_s` bounds the whole call. Raises VoyageError.
     """
     if settings.voyage_api_key is None:
         raise VoyageError("VOYAGE_API_KEY is not set")
     url = f"{settings.voyage_base_url.rstrip('/')}/{path}"
     headers = {"Authorization": f"Bearer {settings.voyage_api_key.get_secret_value().strip()}"}
-    failure = ""
     try:
         async with asyncio.timeout(timeout_s):
-            for attempt in range(max_attempts or settings.voyage_max_attempts):
-                if attempt:
-                    delay = settings.voyage_backoff_ms / 1000 * 2 ** (attempt - 1)
-                    await asyncio.sleep(delay * random.uniform(0.5, 1.5))
-                try:
-                    response = await http.post(url, json=body, headers=headers, timeout=timeout_s)
-                except httpx.RequestError as exc:  # transport and body decoding
-                    failure = type(exc).__name__
-                    continue
-                if response.status_code == 200:
-                    return response.json()
-                failure = f"HTTP {response.status_code}"
-                if response.status_code != 429 and response.status_code < 500:
-                    break
+            response = await http.post(url, json=body, headers=headers, timeout=timeout_s)
+        if response.status_code == 200:
+            return response.json()
+        failure = f"HTTP {response.status_code}"
     except TimeoutError:
         failure = "deadline exceeded"
+    except httpx.RequestError as exc:  # transport and body decoding
+        failure = type(exc).__name__
     except ValueError:
         failure = "response is not JSON"
     raise VoyageError(f"Voyage {path} failed: {failure}")
 
 
-def cache_key(text: str, model: str) -> str:
-    return f"{hashlib.sha256(text.encode()).hexdigest()}:{model}"
+def cache_key(text: str, model: str, dim: int) -> str:
+    return f"{hashlib.sha256(text.encode()).hexdigest()}:{model}:{dim}"
 
 
 def _finite(x: object) -> bool:
     # Not math.isfinite, which overflows on a huge int; NaN and inf fail this comparison.
     return type(x) in (int, float) and abs(x) <= sys.float_info.max  # type: ignore[arg-type]
+
+
+def _halfvec(vector: object) -> bool:
+    """A list of numbers a halfvec can hold, of any length."""
+    return isinstance(vector, list) and all(_finite(x) and abs(x) <= _HALFVEC_MAX for x in vector)
 
 
 class EmbeddingCache(Protocol):
@@ -152,7 +150,7 @@ class S3EmbeddingCache:
 
 
 class VoyageClient:
-    """The Embedder of `src.retrieval.interfaces`. Only document vectors are cached."""
+    """Voyage rerank only; E2-T9 removes it."""
 
     def __init__(
         self,
@@ -165,28 +163,6 @@ class VoyageClient:
         self._http = http
         self._cache = cache
         self._on_spend = on_spend
-
-    async def embed(self, texts: list[str], input_type: InputType) -> list[list[float]]:
-        """One vector per text, in input order.
-
-        Raises EmbedUnavailable when Voyage fails for good and EmbedDimMismatch on a wrong
-        vector length. EMBED_QUERY_TIMEOUT_MS bounds a whole query call; a document call is
-        bounded per batch by EMBED_DOCUMENT_TIMEOUT_S.
-        """
-        try:
-            if input_type == "document":
-                return await self._documents(texts)
-            timeout_s = self._settings.embed_query_timeout_ms / 1000
-            async with asyncio.timeout(timeout_s):
-                return [
-                    vector
-                    for batch in self._batches(texts)
-                    for vector in await self._request(batch, input_type, timeout_s)
-                ]
-        except TimeoutError:
-            raise EmbedUnavailable("Voyage embeddings failed: deadline exceeded") from None
-        except VoyageError as exc:
-            raise EmbedUnavailable(str(exc)) from None
 
     async def rerank(self, query: str, docs: list[str]) -> list[tuple[int, float]]:
         """(index into `docs`, relevance score), one per document, in the order of the reply.
@@ -203,7 +179,6 @@ class VoyageClient:
                 "rerank",
                 {"query": query, "documents": docs, "model": model},
                 self._settings.rerank_timeout_ms / 1000,
-                max_attempts=1,
             )
         except VoyageError as exc:
             raise RerankUnavailable(str(exc)) from None
@@ -226,18 +201,54 @@ class VoyageClient:
             raise invalid
         return [(index, float(score)) for index, score in pairs]
 
-    def _batches[T](self, items: list[T]) -> list[list[T]]:
-        size = self._settings.embed_batch_size
-        return [items[start : start + size] for start in range(0, len(items), size)]
 
-    async def _documents(self, texts: list[str]) -> list[list[float]]:
-        keys = [cache_key(text, self._settings.embed_model) for text in texts]
+class EmbedClient:
+    """The Embedder of `src.retrieval.interfaces`, through Kong.
+
+    Only document vectors are cached. The transport writes the ledger row.
+    """
+
+    def __init__(self, settings: Settings, transport: KongPost, cache: EmbeddingCache) -> None:
+        self._settings = settings
+        self._transport = transport
+        self._cache = cache
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        """The query path: one vector per text, in input order, not cached.
+
+        EMBED_QUERY_TIMEOUT_MS bounds the whole call. Raises EmbedUnavailable and
+        EmbedDimMismatch.
+        """
+        timeout_s = self._settings.embed_query_timeout_ms / 1000
+        # shortcut: a reply that lands during post_json's ledger wait (<= 0.1 s) is lost to the
+        # deadline; revisit if retrieval_degraded shows it.
+        try:
+            async with asyncio.timeout(timeout_s):
+                return [
+                    vector
+                    for batch in self._batches(texts)
+                    for vector in await self._request(batch, timeout_s)
+                ]
+        except TimeoutError:
+            raise EmbedUnavailable("embeddings failed: deadline exceeded") from None
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        """The ingest path: one vector per text, in input order, cached.
+
+        EMBED_DOCUMENT_TIMEOUT_S bounds each batch. Raises EmbedUnavailable and
+        EmbedDimMismatch.
+        """
+        model, dim = self._settings.embed_model, self._settings.embed_dim
+        keys = [cache_key(text, model, dim) for text in texts]
         found = list(await asyncio.gather(*(self._read(key) for key in keys)))
         misses = [index for index, vector in enumerate(found) if vector is None]
+        timeout_s = self._settings.embed_document_timeout_s
         for batch in self._batches(misses):
-            fresh = await self._request(
-                [texts[i] for i in batch], "document", self._settings.embed_document_timeout_s
-            )
+            try:
+                async with asyncio.timeout(timeout_s):
+                    fresh = await self._request([texts[i] for i in batch], timeout_s)
+            except TimeoutError:
+                raise EmbedUnavailable("embeddings failed: deadline exceeded") from None
             for index, vector in zip(batch, fresh, strict=True):
                 found[index] = vector
             # Written per batch, so a later failure does not lose vectors already paid for.
@@ -246,38 +257,62 @@ class VoyageClient:
             )
         return [vector for vector in found if vector is not None]
 
-    async def _request(
-        self, texts: list[str], input_type: InputType, timeout_s: float
-    ) -> list[list[float]]:
-        model = self._settings.embed_model
-        dim = self._settings.embed_dim
-        body = await voyage_post(
-            self._http,
-            self._settings,
-            "embeddings",
-            {"input": texts, "model": model, "input_type": input_type, "output_dimension": dim},
-            timeout_s,
-        )
+    async def _request(self, texts: list[str], timeout_s: float) -> list[list[float]]:
+        # An error text holds a status or a class name only: httpx's holds the URL.
+        body = {
+            "model": self._settings.embed_model,
+            "input": texts,
+            "dimensions": self._settings.embed_dim,
+        }
+        failure = ""
+        for attempt in range(self._settings.embed_max_attempts):
+            if attempt:
+                delay = self._settings.embed_backoff_ms / 1000 * 2 ** (attempt - 1)
+                await asyncio.sleep(delay * random.uniform(0.5, 1.5))
+            try:
+                reply = await self._transport.post_json("embeddings", body, timeout_s)
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                failure = f"HTTP {status}"
+                if status != 429 and status < 500:
+                    break
+            except httpx.TransportError as exc:
+                failure = type(exc).__name__
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError, RecursionError) as exc:
+                failure = type(exc).__name__
+                break
+            else:
+                return self._vectors(reply, len(texts))
+        raise EmbedUnavailable(f"embeddings failed: {failure}")
+
+    def _vectors(self, reply: dict[str, Any], count: int) -> list[list[float]]:
+        invalid = EmbedUnavailable("embeddings failed: unexpected response")
         try:
-            # Recorded first: the call is paid for even when its vectors are rejected below.
-            tokens = int(body["usage"]["total_tokens"])
-            if self._on_spend:
-                self._on_spend(PROVIDER, model, tokens)
-            data = sorted(body["data"], key=lambda item: item["index"])
-            if [item["index"] for item in data] != list(range(len(texts))):
-                raise ValueError("indexes do not match the input")
+            data = sorted(reply["data"], key=lambda item: item["index"])
+            indexes = [item["index"] for item in data]
             vectors = [item["embedding"] for item in data]
-        except (KeyError, TypeError, ValueError):
-            raise VoyageError("Voyage embeddings failed: unexpected response") from None
-        if not all(self._usable(vector) for vector in vectors):
-            raise EmbedDimMismatch(f"Voyage returned a vector that is not {dim} numbers long")
+        except (KeyError, TypeError):
+            raise invalid from None
+        if not (
+            all(type(index) is int for index in indexes)
+            and indexes == list(range(count))
+            and all(_halfvec(vector) for vector in vectors)
+        ):
+            raise invalid
+        dim = self._settings.embed_dim
+        if any(len(vector) != dim for vector in vectors):
+            raise EmbedDimMismatch(f"an embedding is not {dim} numbers long")
         return vectors
+
+    def _batches[T](self, items: list[T]) -> list[list[T]]:
+        size = self._settings.embed_batch_size
+        return [items[start : start + size] for start in range(0, len(items), size)]
 
     def _usable(self, vector: object) -> bool:
         return (
             isinstance(vector, list)
             and len(vector) == self._settings.embed_dim
-            and all(_finite(x) for x in vector)
+            and _halfvec(vector)
         )
 
     async def _read(self, key: str) -> list[float] | None:

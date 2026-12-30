@@ -41,7 +41,7 @@ ADDED_INTEGRATION = {
     # S3 embedding cache on moto (E1-T5).
     "integration/test_embedding_cache_s3.py": 3,
     "helpers/test_race_harness.py": 1,
-    "integration/test_retrieval_sql.py": 16,
+    "integration/test_retrieval_sql.py": 18,
     "integration/test_v3_schema.py": 6,
     "integration/test_answer_cache.py": 13,
     "integration/test_leak_matrix.py": 29,

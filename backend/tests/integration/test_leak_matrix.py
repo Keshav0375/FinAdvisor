@@ -158,7 +158,7 @@ async def test_each_role_can_do_its_own_work(world: World) -> None:
                 assert await db.execute("UPDATE tenants SET corpus_epoch = 5") == "UPDATE 1"
         async with principal(db, a["tenant"]):
             status = await db.execute("UPDATE embedding_generations SET status = 'active'")
-            assert status == "UPDATE 1"
+            assert status == "UPDATE 2"
 
 
 @pytest.mark.parametrize("role", APP_ROLES)
