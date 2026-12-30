@@ -13,7 +13,6 @@ from src.config import PLACEHOLDER_SECRETS, Settings
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 REQUIRED_KEYS = [
-    "ANTHROPIC_API_KEY",
     "DB_PASSWORD",
     "DB_HOST",
     "DB_NAME",
@@ -22,7 +21,21 @@ REQUIRED_KEYS = [
     "DB_STATEMENT_TIMEOUT_MS",
 ]
 
-SECRET_KEYS = ["ANTHROPIC_API_KEY", "DB_PASSWORD"]
+SECRET_KEYS = ["DB_PASSWORD"]
+
+# Keys of .env.example that only the kong container reads; Settings never sees them.
+KONG_ONLY_KEYS = {
+    "OPENAI_API_KEY",
+    "KONG_LLM_API_KEY",
+    "KONG_LLM_API_KEY_NEXT",
+    "KONG_OFFLINE_ROUTE_ENABLED",
+    "OPENAI_UPSTREAM_URL",
+    "KONG_LLM_RATE_LIMIT_PER_MINUTE",
+    "ANSWER_MODEL",
+    "DEGRADE_MODEL",
+    "AUX_MODEL",
+    "OFFLINE_MODEL",
+}
 
 
 def build() -> Settings:
@@ -219,11 +232,12 @@ class TestNoLeaks:
 
 
 class TestBootFailure:
-    def test_missing_anthropic_key_fails_boot(
+    def test_missing_db_password_fails_boot(
         self, tmp_path: Path, settings_env: dict[str, str]
     ) -> None:
-        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-        env.update({k: v for k, v in settings_env.items() if k != "ANTHROPIC_API_KEY"})
+        absent = {"DB_PASSWORD", "ANTHROPIC_API_KEY"}
+        env = {k: v for k, v in os.environ.items() if k not in absent}
+        env.update({k: v for k, v in settings_env.items() if k not in absent})
         # cwd is an empty dir so no backend/.env can supply the key.
         result = subprocess.run(
             [
@@ -243,7 +257,8 @@ class TestBootFailure:
             timeout=15,
         )
         assert result.returncode != 0
-        assert "ANTHROPIC_API_KEY" in result.stderr
+        assert "DB_PASSWORD" in result.stderr
+        assert "ANTHROPIC_API_KEY" not in result.stderr
         for key, value in settings_env.items():
             if key in SECRET_KEYS:
                 assert value not in result.stderr
@@ -256,7 +271,9 @@ def test_voyage_key_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
         line.split("=", 1)[0] for line in example.splitlines() if "=" in line and line[0] != "#"
     ]
     read = {str(field.validation_alias) for field in Settings.model_fields.values()}
-    assert [key for key in keys if key not in read and not key.endswith("_HOST_PORT")] == []
+    unread = [key for key in keys if key not in read and key not in KONG_ONLY_KEYS]
+    assert [key for key in unread if not key.endswith("_HOST_PORT")] == []
+    assert set(keys) >= KONG_ONLY_KEYS
     assert {"VOYAGE_API_KEY", "EMBED_MODEL", "EMBED_DIM", "PERSIST_BUCKET"} <= set(keys)
 
     assert build().voyage_api_key is None  # optional: boot needs no Voyage key
@@ -327,7 +344,8 @@ def test_cognito_keys_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     example = dict(line.split("=", 1) for line in lines if "=" in line and line[0] != "#")
     read = {field.validation_alias for field in Settings.model_fields.values()}
     ports = {"POSTGRES_HOST_PORT", "KAFKA_HOST_PORT", "API_HOST_PORT", "VALKEY_HOST_PORT"}
-    assert set(example) - read - ports == set()
+    ports.add("KONG_LLM_HOST_PORT")
+    assert set(example) - read - ports - KONG_ONLY_KEYS == set()
     assert "JWT_SECRET" not in example and "JWT_SECRET" not in read
 
     for name, value in example.items():

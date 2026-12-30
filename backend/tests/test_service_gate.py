@@ -399,8 +399,8 @@ def test_demo_env_file_boots_settings_without_real_secrets(
     values = _read_env_file(REPO_ROOT / ".env.integration")
     for key, value in values.items():
         monkeypatch.setenv(key, value)
-    settings = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert settings.anthropic_api_key.get_secret_value()
+    Settings(_env_file=None)  # type: ignore[call-arg]
+    assert "ANTHROPIC_API_KEY" not in values
     assert values["DB_PORT"] == values["POSTGRES_HOST_PORT"]
     # The broker's in-network (19092) and controller (29093) listeners already use these ports.
     assert values["KAFKA_HOST_PORT"] not in {"19092", "29093"}

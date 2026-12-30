@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 CI_GATE = ROOT / ".github" / "scripts" / "ci_gate.py"
-NEW_FILES = {"ci-backend.yml", "ci-security.yml", "ci-compose.yml"}
+NEW_FILES = {"ci-backend.yml", "ci-security.yml", "ci-compose.yml", "ci-kong.yml"}
 # Never the whole os.environ: these tests run inside a GitHub job with a real GITHUB_OUTPUT.
 BASE_ENV = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH") if k in os.environ}
 SHA = "11bd71901bbe5b1630ceea73d27597364c9af683"
@@ -162,7 +162,7 @@ class WorkflowRulesTest(unittest.TestCase):
             for name, text in workflow_texts().items()
             if (name.startswith("ci-") and name.endswith(".yml")) or name == "eval-smoke.yml"
         }
-        self.assertLessEqual(NEW_FILES, set(found), "the three PR workflows are missing")
+        self.assertLessEqual(NEW_FILES, set(found), "the PR workflows are missing")
         return found
 
     def test_gate_needs_all_jobs(self) -> None:
@@ -342,7 +342,7 @@ class WorkflowRulesTest(unittest.TestCase):
                 self.assertNotEqual(text, GOOD)
                 self.assertTrue(basics_problems("ci-x.yml", text))
         texts = workflow_texts()
-        self.assertLessEqual(NEW_FILES, set(texts), "the three PR workflows are missing")
+        self.assertLessEqual(NEW_FILES, set(texts), "the PR workflows are missing")
         for name, text in texts.items():
             with self.subTest(file=name):
                 self.assertEqual(basics_problems(name, text), [])

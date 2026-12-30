@@ -21,7 +21,7 @@ from test_workflow_rules import jobs
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "scripts" / "branch_rules.py"
 BASE_ENV = {k: os.environ[k] for k in ("LD_LIBRARY_PATH",) if k in os.environ}
-GATES = ["backend-gate", "security-gate", "compose-gate"]
+GATES = ["backend-gate", "security-gate", "compose-gate", "kong-gate"]
 
 STUB_GH = f"""#!{sys.executable}
 import json, os, sys
