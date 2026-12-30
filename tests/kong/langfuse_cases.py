@@ -382,20 +382,28 @@ def case_no_text_exported(*markers: str) -> None:
 
 
 def timed_calls(mode: str) -> list[str]:
-    """Four chat calls and one embeddings call; each fast and with the stub's own bytes."""
+    """Four chat calls, one streamed and one embeddings call; each fast, with the stub's own bytes.
+
+    The streamed call is timed to its first chunk: the stub's own stream takes 1.5 s.
+    """
     rids = []
-    for route in ("answer",) * 4 + ("embeddings",):
-        data = embed() if route == "embeddings" else chat(route)
+    for route, stream in [("answer", False)] * 4 + [
+        ("answer", True),
+        ("embeddings", False),
+    ]:
+        data = embed() if route == "embeddings" else chat(route, stream=stream)
         want = direct(route, data)
         rids.append(request_id(mode))
+        what = f"Langfuse {mode}: the {'streamed ' if stream else ''}{route}"
         start = time.monotonic()
-        headers, reply = call(route, data, rids[-1])
-        took = time.monotonic() - start
-        check(took < 1.0, f"Langfuse {mode}: the {route} call took {took:.3f} s")
-        check(
-            decoded(headers, reply) == want,
-            f"Langfuse {mode}: the {route} reply changed",
+        got, headers, reply = post(
+            route, data, headers={"X-FA-Request-Id": rids[-1]}, stream=True
         )
+        first = reply.read1() if stream else reply.read()
+        took = time.monotonic() - start
+        check(got == 200, f"{what} call gave status {got}")
+        check(took < 1.0, f"{what} reply took {took:.3f} s")
+        check(decoded(headers, first + reply.read()) == want, f"{what} reply changed")
     return rids
 
 

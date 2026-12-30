@@ -124,14 +124,21 @@ ok no_text_exported
 # Last on this Kong: batches it could not send are still retried.
 run langfuse_failure stub
 kong_log a
-grep -q langfuse_drop "$WORK/a.log" ||
-  fail "check_langfuse_tracer.sh::langfuse_failure: no langfuse_drop line after the 401"
+grep -qF 'langfuse_drop reason=status_401' "$WORK/a.log" ||
+  fail "check_langfuse_tracer.sh::langfuse_failure: no langfuse_drop reason=status_401 line"
 
 # Stack B: nothing listens on the Langfuse port.
 export LANGFUSE_HOST=http://langfuse-stub:9
 restart_kong langfuse_failure
 run langfuse_failure closed
-kong_log b
+# Without this line no export was tried and the timed calls showed nothing. The first POST leaves
+# about 1 s after the first call.
+polls=0
+until kong_log b && grep -qF 'export failed: no response' "$WORK/b.log"; do
+  [ "$((polls += 1))" -le 15 ] ||
+    fail "check_langfuse_tracer.sh::langfuse_failure: no export was tried against the closed port"
+  sleep 1
+done
 ok langfuse_failure
 
 # Stack C: no keys.
