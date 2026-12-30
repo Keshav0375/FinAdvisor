@@ -16,8 +16,9 @@ Making a check required is a GitHub setting; see [Gates and branch rules](#gates
 | Job | Workflow | What it runs |
 | --- | --- | --- |
 | `backend-static` | `ci-backend` | `poetry check --lock`, `poetry install --with dev` from `backend/poetry.lock`, `ruff check`, `ruff format --check`, `mypy src/`, `python -m src.model_lifecycle` (E0-T4, default env), `scripts/fit_gate.py --check` and `scripts/check_gate_committed.py` (E1-T8, confidence gate thresholds; they are fitted on a DEMO set until E5-T3), the ADR-005 gateway policy check in `scripts/` (E0-T6), then `python -m unittest discover -s tests/ci` (the tests of the CI scripts and of the workflows), then the import border test `tests/unit/test_import_rules.py` (arch 17.2) |
-| `backend-unit` | `ci-backend` | same install, `pytest -m "not integration"` |
-| `backend-integration` | `ci-backend` | service containers `pgvector/pgvector:0.8.5-pg17` and `apache/kafka:4.4.0` (health checks, so the job waits for healthy), `postgresql-client-17` (from the PostgreSQL apt repository), `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh` |
+| `backend-unit` | `ci-backend` | same install, `pytest -m "not integration"` with coverage; uploads `.coverage.unit` |
+| `backend-integration` | `ci-backend` | service containers `pgvector/pgvector:0.8.5-pg17`, `apache/kafka:4.4.0` and `valkey/valkey:8.1.13-alpine` (pinned by digest; health checks, so the job waits for healthy), `postgresql-client-17` (from the PostgreSQL apt repository), `scripts/check_pg_major.sh`, `python -m src.entrypoint jobs migrate`, `pytest -m integration` with `REQUIRE_SERVICES=1`, then `scripts/check_no_skips.sh`; records coverage and uploads `.coverage.integration` |
+| `backend-coverage` | `ci-backend` | needs both test jobs, downloads both data files, `backend/scripts/coverage_gate.sh`: `coverage combine`, `coverage report`, `coverage xml`, and on a pull request `diff-cover` against the base branch |
 | `compose` | `ci-compose` | `tests/compose/check_compose.sh` (whole stack up with throwaway values, probes, clean teardown) |
 | `pip-audit` | `ci-security` | `poetry export --with dev --without-hashes` from `backend/poetry.lock`, then `pip-audit -r <file> --strict` (E0-T14) |
 | `gitleaks` | `ci-security` | history reachable from the checked-out commit (`fetch-depth: 0`; other branches are not scanned), `gitleaks git --log-opts=HEAD --config .gitleaks.toml` (E0-T14) |
@@ -31,6 +32,16 @@ gitleaks and trivy) live in the workflow-level `env`; each workflow holds its ow
 from the vendor release and checked against a SHA-256 in the same block; to bump one, change the
 version and the checksum together. Out of scope here: deploy and WIF (E10), the eval gate (E7), SBOM
 and image signing.
+
+## Coverage limits
+
+`backend-coverage` applies two limits, both ASSUMPTION (arch 14.3); they only go up.
+
+- 80% of all lines, unit and integration together (`fail_under`, `backend/pyproject.toml`).
+- 90% of the changed lines in a pull request (`backend/scripts/coverage_gate.sh`).
+
+Measured 99.11% (1568 statements, 14 missed, commit 38894fe, run on macOS) before the limit was set.
+The gate also fails when a data file or a changed `src` file is missing from the report.
 
 ## Security jobs (E0-T14)
 

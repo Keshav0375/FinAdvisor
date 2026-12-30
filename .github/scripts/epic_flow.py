@@ -6,6 +6,7 @@ auto-close workflow then closes the issue) and the next epic in ORDER becomes In
 One ticket is In progress at a time. When there is none, the first Ready ticket of the active epic
 starts. The queue is the sub-issue order on the epic issue: drag sub-issues there to change it.
 Items with no Status get Ready (closed issues get Closed). Safe to run again at any time.
+An empty "Ticket type" of a ticket (not an epic) is set from its label spike, bug or story (none: Story).
 Needs GH_TOKEN with the project and repo scopes.
 """
 import json
@@ -17,7 +18,7 @@ import sys
 OWNER, REPO, PROJECT = "Keshav0375", "FinAdvisor", "PVT_kwHOBTMg2M4BqpYO"
 TICKET_VIEW = "Ticket board"
 # Epic issue numbers in work order.
-ORDER = [1, 356, 355, 361, 357, 358, 359, 354, 360]  # E0 to E8
+ORDER = [1, 356, 355, 361, 357, 358, 359, 354, 360, 525]  # E0 to E9
 
 
 def gql(query, **variables):
@@ -33,11 +34,14 @@ def gql(query, **variables):
 
 def load():
     meta = gql('query($p:ID!){node(id:$p){... on ProjectV2{field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}'
+               ' types: field(name:"Ticket type"){... on ProjectV2SingleSelectField{id options{id name}}}'
                ' views(first:50){nodes{id name}}}}}', p=PROJECT)["node"]
     items, cursor = [], None
     while True:
         page = gql('query($p:ID!,$c:String){node(id:$p){... on ProjectV2{items(first:100,after:$c){pageInfo{hasNextPage endCursor}'
-                   ' nodes{id content{... on Issue{number title state parent{number}}} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}',
+                   ' nodes{id content{... on Issue{number title state parent{number} labels(first:20){nodes{name}}}}'
+                   ' fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}'
+                   ' type: fieldValueByName(name:"Ticket type"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}',
                    p=PROJECT, **({"c": cursor} if cursor else {}))["node"]["items"]
         items += [i for i in page["nodes"] if i["content"]]
         if not page["pageInfo"]["hasNextPage"]:
@@ -88,6 +92,18 @@ def ticket_moves(tickets, queue, started=None):
     return moves
 
 
+def ticket_type(num, labels, current):
+    """`Ticket type` to write, or None: epics get none and a set value stays."""
+    if num in ORDER or current:
+        return None
+    return next((t for t in ("Spike", "Bug", "Story") if t.lower() in labels), "Story")
+
+
+def set_option(item_id, field_id, option_id):
+    gql('mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,'
+        'value:{singleSelectOptionId:$o}}){projectV2Item{id}}}', p=PROJECT, i=item_id, f=field_id, o=option_id)
+
+
 RANK = ["Ready", "In progress", "Dev complete", "In review", "Closed"]
 
 
@@ -101,8 +117,7 @@ def main():
     def set_status(num, name):
         if status.get(num) == name:
             return
-        gql('mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,'
-            'value:{singleSelectOptionId:$o}}){projectV2Item{id}}}', p=PROJECT, i=by_num[num]["id"], f=field, o=opt[name])
+        set_option(by_num[num]["id"], field, opt[name])
         print(f"#{num}: {status.get(num)} -> {name}")
         status[num] = name
 
@@ -151,6 +166,19 @@ def main():
     if view:
         gql('mutation($v:ID!,$f:String!){updateProjectV2View(input:{viewId:$v,filter:$f}){projectV2View{id}}}', v=view, f=flt)
     print(f"active epic: #{active}; {TICKET_VIEW} filter: {flt}")
+
+    types = meta["types"] or {}
+    type_opt = {o["name"]: o["id"] for o in types.get("options", [])}
+    for num, item in by_num.items():
+        labels = {lab["name"] for lab in item["content"]["labels"]["nodes"]}
+        want = ticket_type(num, labels, (item["type"] or {}).get("name"))
+        if not want:
+            continue
+        if want not in type_opt:
+            print(f"#{num}: no Ticket type option {want}, skipped")
+            continue
+        set_option(item["id"], types["id"], type_opt[want])
+        print(f"#{num}: Ticket type -> {want}")
 
 
 if __name__ == "__main__":

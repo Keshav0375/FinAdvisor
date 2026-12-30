@@ -49,6 +49,9 @@ REQUIRE_SERVICES = os.environ.get("REQUIRE_SERVICES", "") == "1"
 # Test-only: where the Kafka broker listens (the compose host listener). Not a Settings key yet.
 KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "")
 
+# Test-only: the real Valkey of the integration tests, read before `settings_env` deletes it.
+TEST_VALKEY_URL = os.environ.get("VALKEY_URL", "")
+
 # Tests marked `live` call a real external API (Anthropic); they run only on opt-in.
 RUN_LIVE_API_TESTS = os.environ.get("LIVE_API_TESTS", "") == "1"
 

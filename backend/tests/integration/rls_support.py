@@ -12,7 +12,7 @@ import asyncpg
 
 from src.db.rls import EVAL_TENANT_ID, PUBLIC_TENANT_ID
 from tests.conftest import TEST_ENV
-from tests.integration.test_v3_schema import CURRENT, T1, _insert, _row, _seed_tenant
+from tests.integration.test_v3_schema import CURRENT, _insert, _row, _seed_tenant
 from tests.test_migrations import _admin_url
 
 APP_ROLES = ("fa_app", "fa_worker", "fa_eval")
@@ -96,14 +96,6 @@ def row_for(table: str, ids: dict[str, uuid.UUID]) -> dict[str, Any]:
     tenant = ids["tenant"]
     others: dict[str, dict[str, Any]] = {
         "tenants": {"id": uuid.uuid4(), "slug": uuid.uuid4().hex, "kind": "firm"},
-        "answer_cache": {
-            "tenant_id": tenant,
-            "cache_key": uuid.uuid4().hex,
-            "answer": "a",
-            "citations": "[]",
-            "source_document_ids": [],
-            "expires_at": T1,
-        },
         "ingest_jobs": {
             "tenant_id": tenant,
             "id": uuid.uuid4(),
@@ -149,7 +141,6 @@ TENANT_TABLES = (
     "conversations",
     "messages",
     "turn_events",
-    "answer_cache",
     "ingest_jobs",
     "outbox",
     "quarantine_items",
@@ -160,7 +151,6 @@ TENANT_TABLES = (
 )
 _EXTRA_ROWS = (
     "turn_events",
-    "answer_cache",
     "ingest_jobs",
     "outbox",
     "quarantine_items",

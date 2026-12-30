@@ -41,5 +41,18 @@ class TicketMoves(unittest.TestCase):
         self.assertEqual(moves({1: DONE, 9: READY}, [1]), {})
 
 
+class EpicOrderAndTicketType(unittest.TestCase):
+    def test_order_ends_with_e9(self):
+        self.assertEqual(len(epic_flow.ORDER), 10)
+        self.assertEqual(epic_flow.ORDER[-1], 525)
+
+    def test_ticket_type_from_label(self):
+        kind = epic_flow.ticket_type
+        for label, option in (("spike", "Spike"), ("bug", "Bug"), ("story", "Story"), ("ticket", "Story")):
+            self.assertEqual(kind(999, {label}, None), option, label)
+        self.assertIsNone(kind(999, {"spike"}, "Story"))  # a set value stays
+        self.assertIsNone(kind(525, {"epic"}, None))  # an epic gets none
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from fastapi import FastAPI
@@ -44,3 +44,14 @@ async def test_lifespan_client_defaults_to_direct_anthropic(
     app = await _enter_lifespan()
 
     assert str(app.state.llm_client.base_url).rstrip("/") == "https://api.anthropic.com"
+
+
+@pytest.mark.asyncio
+async def test_lifespan_puts_one_valkey_client_on_state_and_closes_it() -> None:
+    client = MagicMock(aclose=AsyncMock())
+    with patch("src.main.build_valkey", return_value=client) as build:
+        app = await _enter_lifespan()
+
+    assert app.state.valkey is client
+    build.assert_called_once()
+    assert client.mock_calls == [call.aclose()]  # no connect or ping at boot

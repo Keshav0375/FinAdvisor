@@ -291,6 +291,25 @@ def test_voyage_base_url_must_be_https(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "VOYAGE_BASE_URL" in str(exc.value)
 
 
+def test_valkey_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert build().valkey_url.get_secret_value() == "redis://localhost:6379/0"
+    monkeypatch.setenv("VALKEY_URL", "rediss://u:p@h:6379/0")
+    assert build().valkey_url.get_secret_value() == "rediss://u:p@h:6379/0"
+    monkeypatch.setenv("VALKEY_URL", "redis://u:s3cret-pw@h:6379/0")
+    assert "s3cret-pw" not in repr(build())
+    for bad in (
+        "http://x",
+        "http://u:s3cret-pw@x",
+        "redis://u:s3cret-pw/x@h:6379/0",
+        "",
+    ):
+        monkeypatch.setenv("VALKEY_URL", bad)
+        with pytest.raises(ValidationError) as exc:
+            build()
+        assert "VALKEY_URL" in str(exc.value), bad
+        assert "s3cret-pw" not in str(exc.value), bad
+
+
 class TestEngine:
     def test_engine_uses_pool_size_and_statement_timeout(self) -> None:
         from src.db.session import build_engine
@@ -307,7 +326,7 @@ def test_cognito_keys_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     lines = (BACKEND_DIR.parent / ".env.example").read_text(encoding="utf-8").splitlines()
     example = dict(line.split("=", 1) for line in lines if "=" in line and line[0] != "#")
     read = {field.validation_alias for field in Settings.model_fields.values()}
-    ports = {"POSTGRES_HOST_PORT", "KAFKA_HOST_PORT", "API_HOST_PORT"}
+    ports = {"POSTGRES_HOST_PORT", "KAFKA_HOST_PORT", "API_HOST_PORT", "VALKEY_HOST_PORT"}
     assert set(example) - read - ports == set()
     assert "JWT_SECRET" not in example and "JWT_SECRET" not in read
 

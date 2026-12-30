@@ -94,7 +94,7 @@ class WorkflowPolicyTest(unittest.TestCase):
     def test_installs_come_from_lock_files(self) -> None:
         self.assertNotRegex(ALL, r"pip install -e")
         self.assertNotIn("poetry install --no-root", ALL)
-        for name in ("backend-static", "backend-unit", "backend-integration"):
+        for name in ("backend-static", "backend-unit", "backend-integration", "backend-coverage"):
             block = job_block(name)
             self.assertIn("poetry check --lock", block, name)
             self.assertIn("poetry install --with dev --no-interaction", block, name)
@@ -207,6 +207,12 @@ class WorkflowPolicyTest(unittest.TestCase):
             self.assertNotRegex(job_block(name), r"(?m)^    (needs|if):", name)
         self.assertNotRegex(ALL, r"(?m)^  changes:")
         self.assertNotIn("needs.changes", ALL)
+
+    def test_valkey_image_is_digest_pinned_and_matches_compose(self) -> None:
+        pattern = r"image: (valkey/valkey:[\w.-]+@sha256:[0-9a-f]{64})"
+        compose = re.findall(pattern, (ROOT / "docker-compose.yml").read_text())
+        self.assertEqual(len(compose), 1)
+        self.assertEqual(re.findall(pattern, job_block("backend-integration")), compose)
 
 
 if __name__ == "__main__":
