@@ -1,0 +1,510 @@
+"""Every paid answer of Kong becomes one `llm_ledger` row (E2-T7).
+
+Expected tokens and costs are literals, or computed from the bytes the client really sent.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+from collections.abc import AsyncIterator, Callable, Iterator, MutableMapping
+from datetime import date
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import anyio
+import httpx
+import pytest
+import structlog
+from structlog.testing import capture_logs
+
+from src.llm_gateway import meter
+from src.llm_gateway import transport as transport_module
+from src.llm_gateway.gateway import LLMGateway
+from src.llm_gateway.transport import KongTransport, build_http_client
+from tests.helpers.http_replay import replay  # noqa: F401  (fixture)
+from tests.llm_gateway.support import (
+    ANSWER,
+    HEAD,
+    HEADERS,
+    S0,
+    USAGE_EVENT,
+    A,
+    B,
+    FakeLedger,
+    build_settings,
+    chunk,
+    collect,
+    done,
+    drain,
+    error,
+    gateway_over,
+    make_request,
+    reply,
+    sse_lines,
+)
+from tests.llm_gateway.test_retry import (
+    drop_before_first_token,
+    full_answer_close_fails,
+    ok,
+    status,
+)
+
+Logs = list[MutableMapping[str, Any]]
+
+TENANT = UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
+TURN = UUID("dddddddd-dddd-dddd-dddd-dddddddddddd")
+OTHER_ID = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+TERRA = "gpt-6.1-terra"
+LUNA = "gpt-6-luna"
+EMBED = "text-embedding-3-small"
+EMBED_BODY: dict[str, Any] = {"model": EMBED, "input": "What is alpha?"}
+AUX_BODY: dict[str, Any] = {"model": LUNA, "messages": [{"role": "user", "content": "Rank."}]}
+# RAW_USAGE on terra: 4 x 1.00 + 64 x 0.05 + 32 x 1.25 + 20 x 5.00, per million.
+SMALL_COST = Decimal("0.0001472")
+
+
+@pytest.fixture
+def logs(monkeypatch: pytest.MonkeyPatch) -> Iterator[Logs]:
+    structlog.contextvars.clear_contextvars()
+    # Fresh loggers: a cached one ignores `capture_logs`.
+    monkeypatch.setattr(transport_module, "log", structlog.get_logger())
+    monkeypatch.setattr(meter, "log", structlog.get_logger())
+    with capture_logs() as entries:
+        yield entries
+    structlog.contextvars.clear_contextvars()
+
+
+def row(
+    model: str,
+    tokens_in: int,
+    tokens_out: int,
+    cost: Decimal,
+    *,
+    request_id: str | None = "req-1",
+    tenant_id: UUID | None = TENANT,
+    turn_id: UUID | None = TURN,
+    month: date | None = None,
+    estimated: bool = False,
+) -> dict[str, Any]:
+    return {
+        "provider": "openai",
+        "model": model,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "cost_usd": cost,
+        "request_id": request_id,
+        "tenant_id": tenant_id,
+        "turn_id": turn_id,
+        "month": month,
+        "estimated": estimated,
+    }
+
+
+def bound(sent: httpx.Request) -> int:
+    """The ticket's token bound of a request: body bytes / 3, rounded up."""
+    return (len(sent.content) + 2) // 3
+
+
+def cost_of(tokens_in: int, rate_in: str, tokens_out: int = 0, rate_out: str = "0") -> Decimal:
+    return (tokens_in * Decimal(rate_in) + tokens_out * Decimal(rate_out)).scaleb(-6)
+
+
+def events_of(logs: Logs, name: str) -> Logs:
+    return [entry for entry in logs if entry["event"] == name]
+
+
+def client(handler: Callable[[httpx.Request], Any]) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def json_reply(payload: Any) -> Callable[[httpx.Request], httpx.Response]:
+    return lambda _: httpx.Response(200, json=payload)
+
+
+async def test_stream_and_post_json_append(
+    logs: Logs,
+    replay: Callable[[str], Any],  # noqa: F811
+) -> None:
+    replay("openai_answer_cited")
+    settings = build_settings()
+    ledger = FakeLedger()
+
+    async with build_http_client() as http:
+        transport = KongTransport(settings, http, ledger)
+        with structlog.contextvars.bound_contextvars(
+            request_id="other", tenant_id=OTHER_ID, turn_id=OTHER_ID
+        ):
+            await collect(LLMGateway(transport, settings), make_request(settings))
+        await drain(transport)
+
+    usages = [
+        {"prompt_tokens": 1000, "total_tokens": 1000},
+        {"prompt_tokens": 1000, "completion_tokens": 100},
+    ]
+    async with client(lambda _: httpx.Response(200, json={"usage": usages.pop(0)})) as http:
+        transport = KongTransport(settings, http, ledger)
+        with structlog.contextvars.bound_contextvars(request_id="req-embed"):
+            await transport.post_json("embeddings", EMBED_BODY, 5)
+        await drain(transport)
+        await transport.post_json("aux", AUX_BODY, 5, request_id="req-aux")
+        await drain(transport)
+
+    none = {"tenant_id": None, "turn_id": None}
+    assert ledger.rows == [
+        row(TERRA, 6100, 800, Decimal("0.00839")),
+        row(EMBED, 1000, 0, Decimal("0.00002"), request_id="req-embed", **none),
+        row(LUNA, 1000, 100, Decimal("0.00015"), request_id="req-aux", **none),
+    ]
+
+
+async def test_interrupted_stream_upper_bound(
+    logs: Logs,
+    replay: Callable[[str], Any],  # noqa: F811
+) -> None:
+    replay("openai_answer_interrupted")
+    settings = build_settings()
+    ledger = FakeLedger()
+    sent: list[httpx.Request] = []
+
+    async def keep(request: httpx.Request) -> None:
+        sent.append(request)
+
+    async with build_http_client() as http:
+        http.event_hooks["request"].append(keep)
+        transport = KongTransport(settings, http, ledger)
+        events = await collect(LLMGateway(transport, settings), make_request(settings))
+        await drain(transport)
+
+    assert events[-1] == error("UPSTREAM_INTERRUPTED")
+    assert len(sent) == 1
+    n = bound(sent[0])
+    cost = cost_of(n, "1.25", 1200, "5.00")
+    assert ledger.rows == [row(TERRA, n, 1200, cost, estimated=True)]
+    warnings = events_of(logs, "ledger_usage_missing")
+    assert [(w["log_level"], w["request_id"]) for w in warnings] == [("warning", "req-1")]
+
+    gateway = gateway_over(settings, lambda _: httpx.Response(500), ledger)
+    assert await collect(gateway, make_request(settings)) == [error("UNAVAILABLE")]
+    await drain(gateway._transport)
+    assert len(ledger.rows) == 1
+
+
+async def test_ids_from_contextvars(logs: Logs) -> None:
+    ledger = FakeLedger()
+    async with client(json_reply({"usage": {"prompt_tokens": 1000}})) as http:
+        transport = KongTransport(build_settings(), http, ledger)
+        with structlog.contextvars.bound_contextvars(
+            request_id="req-ctx",
+            tenant_id=str(TENANT),
+            turn_id=str(TURN),
+            budget_month="2026-11-01",
+        ):
+            await transport.post_json("embeddings", EMBED_BODY, 5)
+        await drain(transport)
+        await transport.post_json("embeddings", EMBED_BODY, 5)
+        await drain(transport)
+
+    cost = Decimal("0.00002")
+    assert ledger.rows == [
+        row(EMBED, 1000, 0, cost, request_id="req-ctx", month=date(2026, 11, 1)),
+        row(EMBED, 1000, 0, cost, request_id=None, tenant_id=None, turn_id=None),
+    ]
+
+
+async def test_append_failure_does_not_fail_call(logs: Logs) -> None:
+    settings = build_settings()
+    ledger = FakeLedger(error=RuntimeError("secret answer"))
+    gateway = gateway_over(settings, lambda _: ok(), ledger)
+
+    assert await collect(gateway, make_request(settings)) == [*A, *B, USAGE_EVENT, done("stop")]
+    await drain(gateway._transport)
+    data = {"data": [1], "usage": {"prompt_tokens": 1000}}
+    async with client(json_reply(data)) as http:
+        transport = KongTransport(settings, http, ledger)
+        assert await transport.post_json("embeddings", EMBED_BODY, 5, request_id="req-2") == data
+        await drain(transport)
+
+    failed = events_of(logs, "ledger_append_failed")
+    assert [
+        (f["request_id"], f["model"], f["tokens_in"], f["tokens_out"], f["error"]) for f in failed
+    ] == [
+        ("req-1", TERRA, 100, 20, "RuntimeError"),
+        ("req-2", EMBED, 1000, 0, "RuntimeError"),
+    ]
+    for text in ("Alpha", "Beta", "q one", "secret"):
+        assert text not in str(logs)
+
+
+async def test_hanging_ledger_does_not_delay_call(
+    logs: Logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(transport_module, "LEDGER_WRITE_LIMIT_S", 1.0)
+    settings = build_settings()
+    ledger = FakeLedger(gate=asyncio.Event())  # never set
+    gateway = gateway_over(settings, lambda _: ok(), ledger)
+    data = {"usage": {"prompt_tokens": 1000}}
+
+    async with asyncio.timeout(0.8):
+        events = await collect(gateway, make_request(settings))
+    assert events == [*A, *B, USAGE_EVENT, done("stop")]
+    assert len(gateway._transport._writes) == 1
+
+    async with client(json_reply(data)) as http:
+        transport = KongTransport(settings, http, ledger)
+        async with asyncio.timeout(0.8):
+            assert await transport.post_json("embeddings", EMBED_BODY, 5) == data
+        assert len(transport._writes) == 1
+        await drain(transport)
+    await drain(gateway._transport)
+
+    failed = events_of(logs, "ledger_append_failed")
+    assert [f["error"] for f in failed] == ["TimeoutError", "TimeoutError"]
+
+
+@pytest.mark.parametrize(
+    ("first", "estimated"),
+    [
+        (status(429, **{"retry-after": "0"}), [False]),
+        (status(500), [False]),
+        (drop_before_first_token, [True, False]),
+    ],
+    ids=["429", "500", "drop_before_first_token"],
+)
+async def test_retry_gives_one_row_per_2xx(
+    logs: Logs, first: Callable[[], httpx.Response], estimated: list[bool]
+) -> None:
+    settings = build_settings()
+    ledger = FakeLedger()
+    replies = [first, ok]
+    gateway = gateway_over(settings, lambda _: replies.pop(0)(), ledger)
+
+    events = await collect(gateway, make_request(settings))
+    await drain(gateway._transport)
+
+    assert events == [*A, *B, USAGE_EVENT, done("stop")]
+    assert [r["estimated"] for r in ledger.rows] == estimated
+
+
+def stalled_after_one_sentence(_: httpx.Request) -> httpx.Response:
+    async def body() -> AsyncIterator[bytes]:
+        yield chunk({"content": HEAD + S0})
+        await asyncio.Event().wait()
+
+    return httpx.Response(200, headers=HEADERS, content=body())
+
+
+@pytest.mark.parametrize("how", ["task", "anyio_scope"])
+async def test_cancel_while_reading_keeps_one_row(logs: Logs, how: str) -> None:
+    settings = build_settings()
+    ledger = FakeLedger()
+    gateway = gateway_over(settings, stalled_after_one_sentence, ledger)
+    got = asyncio.Event()
+
+    async def consume() -> None:
+        async for _ in gateway.stream(make_request(settings)):
+            got.set()
+
+    async with asyncio.timeout(3):
+        if how == "task":
+            task = asyncio.create_task(consume())
+            await got.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            async with anyio.create_task_group() as group:
+                group.start_soon(consume)
+                await got.wait()
+                group.cancel_scope.cancel()
+        await drain(gateway._transport)
+
+    assert [(r["estimated"], r["tokens_out"]) for r in ledger.rows] == [(True, 1200)]
+
+
+@pytest.mark.parametrize("call", ["stream", "post_json"])
+async def test_cancel_during_append_keeps_one_row(
+    logs: Logs, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    monkeypatch.setattr(transport_module, "LEDGER_WAIT_S", 5.0)
+    settings = build_settings()
+    ledger = FakeLedger(gate=asyncio.Event())
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        if call == "stream":
+            return ok()
+        return httpx.Response(200, json={"usage": {"prompt_tokens": 1000}})
+
+    gateway = gateway_over(settings, handler, ledger)
+    transport = gateway._transport
+    work = (
+        collect(gateway, make_request(settings))
+        if call == "stream"
+        else transport.post_json("embeddings", EMBED_BODY, 5)
+    )
+
+    async with asyncio.timeout(3):
+        caller = asyncio.ensure_future(work)
+        await ledger.started.wait()
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        ledger.gate.set()  # type: ignore[union-attr]
+        await drain(transport)
+
+    assert [r["estimated"] for r in ledger.rows] == [False]
+
+
+@pytest.mark.parametrize(("stop_at", "estimated"), [("delta", True), ("done", False)])
+async def test_consumer_closes_keeps_one_row(logs: Logs, stop_at: str, estimated: bool) -> None:
+    settings = build_settings()
+    ledger = FakeLedger()
+    gateway = gateway_over(settings, lambda _: ok(), ledger)
+    events = gateway.stream(make_request(settings))
+
+    async for event in events:
+        if event.type == stop_at:
+            break
+    await events.aclose()  # type: ignore[attr-defined]
+    await drain(gateway._transport)
+
+    assert [r["estimated"] for r in ledger.rows] == [estimated]
+
+
+async def test_close_failure_still_appends(logs: Logs) -> None:
+    settings = build_settings()
+    ledger = FakeLedger()
+    gateway = gateway_over(settings, lambda _: full_answer_close_fails(), ledger)
+
+    events = await collect(gateway, make_request(settings))
+    await drain(gateway._transport)
+
+    assert events == [*A, *B, USAGE_EVENT, done("stop")]
+    assert ledger.rows == [row(TERRA, 100, 20, SMALL_COST)]
+
+
+@pytest.mark.parametrize("encoding", ["plain", "gzip"])
+async def test_usage_read_across_chunk_boundaries(logs: Logs, encoding: str) -> None:
+    lines = sse_lines([ANSWER])
+    lines.insert(1, b'data: {"choices":[],"usage":null}\r\n\r\n')
+    raw = b"".join(lines)
+    headers = dict(HEADERS)
+    if encoding == "gzip":
+        raw = gzip.compress(raw)
+        headers["content-encoding"] = "gzip"
+    pieces = [raw[i : i + 7] for i in range(0, len(raw), 7)]
+    settings = build_settings()
+    ledger = FakeLedger()
+    gateway = gateway_over(settings, lambda _: reply(pieces, headers), ledger)
+
+    events = await collect(gateway, make_request(settings))
+    await drain(gateway._transport)
+
+    assert events == [*A, *B, USAGE_EVENT, done("stop")]
+    assert ledger.rows == [row(TERRA, 100, 20, SMALL_COST)]
+
+
+async def test_unreadable_chunk_is_estimated(logs: Logs) -> None:
+    lines = sse_lines([ANSWER])
+    lines.insert(1, b"data: not json\r\n\r\n")
+    settings = build_settings()
+    ledger = FakeLedger()
+    gateway = gateway_over(settings, lambda _: reply(lines), ledger)
+
+    events = await collect(gateway, make_request(settings))
+    await drain(gateway._transport)
+
+    assert events[-1] == error("UPSTREAM_INTERRUPTED")
+    assert [(r["estimated"], r["tokens_out"]) for r in ledger.rows] == [(True, 1200)]
+
+
+def usage_of(**fields: Any) -> bytes:
+    return json.dumps({"usage": fields}).encode()
+
+
+# id -> (role, reply body, max_completion_tokens of the request body, tokens_out of the row)
+NO_USAGE: dict[str, tuple[str, bytes, int | None, int]] = {
+    "no_usage": ("embeddings", b'{"data":[1]}', None, 0),
+    "empty_usage": ("embeddings", b'{"usage":{}}', None, 0),
+    "zero_prompt": ("embeddings", usage_of(prompt_tokens=0), None, 0),
+    "bool_prompt": ("embeddings", usage_of(prompt_tokens=True), None, 0),
+    "str_prompt": ("embeddings", usage_of(prompt_tokens="5"), None, 0),
+    "aux_no_completion": ("aux", usage_of(prompt_tokens=10), None, 1200),
+    "aux_body_limit": ("aux", b"{}", 1000, 1000),
+    "reply_is_a_list": ("embeddings", b"[1]", None, 0),
+    "reply_not_json": ("embeddings", b"nope", None, 0),
+}
+
+
+@pytest.mark.parametrize("case", list(NO_USAGE))
+async def test_post_json_without_usage_is_estimated(logs: Logs, case: str) -> None:
+    role, content, limit, tokens_out = NO_USAGE[case]
+    body = dict(EMBED_BODY if role == "embeddings" else AUX_BODY)
+    if limit is not None:
+        body["max_completion_tokens"] = limit
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, content=content)
+
+    ledger = FakeLedger()
+    async with client(handler) as http:
+        transport = KongTransport(build_settings(), http, ledger)
+        call = transport.post_json(role, body, 5, request_id="req-1")  # type: ignore[arg-type]
+        if case == "reply_not_json":
+            with pytest.raises(ValueError):
+                await call
+        else:
+            assert await call == json.loads(content)
+        await drain(transport)
+
+    n = bound(sent[0])
+    cost = (
+        cost_of(n, "0.02")
+        if role == "embeddings"
+        else cost_of(n, "0.125", tokens_out, "0.50")  # aux: all input priced as cache writes
+    )
+    assert ledger.rows == [
+        row(body["model"], n, tokens_out, cost, tenant_id=None, turn_id=None, estimated=True)
+    ]
+    assert len(events_of(logs, "ledger_usage_missing")) == 1
+
+
+def read_timeout(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("slow", request=request)
+
+
+@pytest.mark.parametrize(
+    ("handler", "text", "raised"),
+    [
+        (lambda _: httpx.Response(400), "x", httpx.HTTPStatusError),
+        (lambda _: httpx.Response(500), "x", httpx.HTTPStatusError),
+        (lambda _: httpx.Response(307), "x", httpx.HTTPStatusError),
+        (lambda _: httpx.Response(200), "x" * 1_100_000, httpx.HTTPStatusError),
+        (read_timeout, "x", httpx.ReadTimeout),
+        (None, "x", None),
+    ],
+    ids=["400", "500", "307", "local_413", "read_timeout", "stream_400"],
+)
+async def test_no_row_for_error_status(
+    logs: Logs,
+    handler: Callable[[httpx.Request], httpx.Response] | None,
+    text: str,
+    raised: type[Exception] | None,
+) -> None:
+    settings = build_settings()
+    ledger = FakeLedger()
+    gateway = gateway_over(settings, handler or (lambda _: httpx.Response(400)), ledger)
+    transport = gateway._transport
+
+    if raised is None:
+        assert await collect(gateway, make_request(settings)) == [error("UNAVAILABLE")]
+    else:
+        with pytest.raises(raised):
+            await transport.post_json("embeddings", {"model": EMBED, "input": text}, 5)
+    await drain(transport)
+
+    assert ledger.rows == []

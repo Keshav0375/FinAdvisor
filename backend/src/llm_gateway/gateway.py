@@ -63,7 +63,13 @@ class LLMGateway:
         while True:
             reason: int | str | None = None  # a status, once one has been read
             try:
-                async with self._transport.stream(request.role, body) as response:
+                async with self._transport.stream(
+                    request.role,
+                    body,
+                    request_id=request.request_id,
+                    tenant_id=request.tenant_id,
+                    turn_id=request.turn_id,
+                ) as response:
                     if response.status_code == 200:
                         async for event in _events(response, request.passages):
                             emitted = True

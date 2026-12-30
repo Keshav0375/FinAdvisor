@@ -13,6 +13,7 @@ from tests.llm_gateway.support import (
     HEAD,
     S0,
     TAIL,
+    FakeLedger,
     build_settings,
     collect,
     make_request,
@@ -38,7 +39,7 @@ async def test_answer_stream(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("KONG_LLM_BASE_URL", base_url)
         settings = build_settings()
         async with build_http_client() as http:
-            gateway = LLMGateway(KongTransport(settings, http), settings)
+            gateway = LLMGateway(KongTransport(settings, http, FakeLedger()), settings)
             events = await collect(gateway, make_request(settings))
 
     assert [event["type"] for event in events] == ["delta", "citation", "usage", "done"]

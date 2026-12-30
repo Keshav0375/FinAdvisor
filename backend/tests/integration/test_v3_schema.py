@@ -189,6 +189,10 @@ COLUMNS: dict[str, dict[str, str]] = {
         "tokens_out": "integer",
         "cost_usd": "numeric",
         "request_id": "text",
+        "tenant_id": "uuid",
+        "turn_id": "uuid",
+        "month": "date",
+        "estimated": "boolean",
     },
     "langfuse_usage": {"month": "date", "units": "bigint"},
     "eval_scores": {
@@ -313,6 +317,8 @@ NULLABLE = {
     "quarantine_items.document_id",
     "quarantine_items.detail",
     "llm_ledger.request_id",
+    "llm_ledger.tenant_id",
+    "llm_ledger.turn_id",
     "feedback.comment",
 }
 # Every other column has no default.
@@ -331,6 +337,7 @@ DEFAULTS = {
     "erasure_ledger.requested_at": "now()",
     "erasure_proof.proved_at": "now()",
     "llm_ledger.ts": "now()",
+    "llm_ledger.estimated": "false",
     "langfuse_usage.units": "0",
     "eval_scores.created_at": "now()",
 }

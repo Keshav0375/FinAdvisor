@@ -52,6 +52,8 @@ ADDED_INTEGRATION = {
     "integration/test_principal.py": 6,
     # The LLM gateway against a stub Kong (E2-T6).
     "integration/test_llm_gateway_stub_kong.py": 1,
+    # The llm_ledger append and backfill (E2-T7).
+    "integration/test_llm_ledger.py": 2,
 }
 # Marked `compose_only` (E0-T15): selected only with KAFKA_COMPOSE=1, deselected (not skipped) else.
 COMPOSE_ONLY_INTEGRATION = {"integration/test_kafka_stopped_fixture.py": 2}

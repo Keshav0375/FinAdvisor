@@ -1,0 +1,23 @@
+{
+  "note": "UNVERIFIED (hand-made, not recorded).",
+  "version": 1,
+  "interactions": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "http://localhost:8000/llm/answer"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "text/event-stream"
+          ]
+        ],
+        "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"sufficient\\\":true,\\\"sentences\\\":[{\\\"text\\\":\\\"Alpha.\\\",\\\"citations\\\":[{\\\"source\\\":\\\"S1\\\",\\\"quote\\\":\\\"q one\\\"}]}\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":64,\"cache_write_tokens\":32}}}\n\ndata: [DONE]\n\n",
+        "body_encoding": "utf-8"
+      }
+    }
+  ]
+}

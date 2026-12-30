@@ -40,9 +40,21 @@ def test_connector(replay):
 Record locally with `REPLAY_RECORD=1 poetry run pytest <test>`. Credentials never reach a cassette:
 header and query names that look like a credential (authorization, api-key, token, secret, cookie,
 password, key) are dropped, and a cassette that still mentions `authorization` or `api-key` is
-refused on save and on load. Check: `grep -il 'authorization\|api-key' backend/tests/fixtures/cassettes`
+refused on save and on load. Check: `grep -ril 'authorization\|api-key' backend/tests/fixtures/cassettes`
 prints nothing. Use demo keys when recording against a sandbox; never commit a real response that
 holds personal data. The weekly live-source smoke is a separate job (not part of this helper).
+
+The OpenAI cassettes are UNVERIFIED (hand-made, not recorded): CI has no OpenAI key and makes no live
+call. `backend/tests/llm_gateway/test_cassettes.py` replays them under the base URL
+`http://localhost:8000/llm`:
+
+- `openai_answer_cited` (with a `usage` chunk)
+- `openai_answer_insufficient`
+- `openai_answer_truncated`
+- `openai_answer_429_then_200`
+- `openai_answer_500_twice`
+- `openai_answer_interrupted` (the body ends mid-answer with no `finish_reason`)
+- `openai_degrade_cited` (URL `/llm/degrade`)
 
 ## Race harness
 

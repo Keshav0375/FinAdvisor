@@ -22,6 +22,7 @@ from tests.llm_gateway.support import (
     A,
     B,
     Event,
+    FakeLedger,
     build_settings,
     chunk,
     collect,
@@ -184,7 +185,9 @@ def _settings_for(monkeypatch: pytest.MonkeyPatch, base_url: str) -> Settings:
 async def _events_over_real_client(settings: Settings, text: str = "Text.") -> list[Event]:
     request = make_request(settings, passages=[passage("S1", text), passage("S2")])
     async with build_http_client() as http:
-        return await collect(LLMGateway(KongTransport(settings, http), settings), request)
+        return await collect(
+            LLMGateway(KongTransport(settings, http, FakeLedger()), settings), request
+        )
 
 
 async def test_early_413_from_real_server_is_not_retried(
