@@ -21,7 +21,7 @@ export OPENAI_API_KEY=demo-openai-api-key KONG_LLM_API_KEY=demo-kong-llm-key
 NEXT_KEY=demo-kong-llm-next-key
 unset KONG_LLM_API_KEY_NEXT KONG_OFFLINE_ROUTE_ENABLED OPENAI_UPSTREAM_URL \
   KONG_LLM_RATE_LIMIT_PER_MINUTE ANSWER_MODEL DEGRADE_MODEL AUX_MODEL OFFLINE_MODEL EMBED_MODEL \
-  KONG_LOG_LEVEL
+  KONG_LOG_LEVEL LANGFUSE_HOST LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY
 export KONG_LLM_HOST_PORT="${KONG_LLM_HOST_PORT:-28100}"
 
 PROJECT="${COMPOSE_PROJECT_NAME:-fa-kong-check}"
@@ -71,7 +71,9 @@ check_config() {
   for offline in false true; do
     rc=0
     docker run --rm --entrypoint sh -e OPENAI_API_KEY -e KONG_LLM_API_KEY \
-      -e KONG_LLM_API_KEY_NEXT="$NEXT_KEY" -e KONG_OFFLINE_ROUTE_ENABLED="$offline" "$IMAGE" \
+      -e KONG_LLM_API_KEY_NEXT="$NEXT_KEY" -e KONG_OFFLINE_ROUTE_ENABLED="$offline" \
+      -e LANGFUSE_HOST=https://langfuse.example -e LANGFUSE_PUBLIC_KEY=demo-lf-public \
+      -e LANGFUSE_SECRET_KEY=demo-lf-secret "$IMAGE" \
       -c '/opt/kong/entrypoint.sh render /tmp/k.yml && kong config parse /tmp/k.yml' \
       >"$WORK/parse.log" 2>&1 || rc=$?
     no_keys "$WORK/parse.log" "parse output (offline=$offline)"
@@ -79,6 +81,7 @@ check_config() {
     grep -q 'parse successful' "$WORK/parse.log" || fail "no 'parse successful', offline=$offline"
     echo "ok: kong config parse, offline=$offline"
   done
+  echo "ok: check_kong.sh::config_parse"
 }
 
 cases() { compose exec -T openai-stub python /tests/http_cases.py "$@"; }

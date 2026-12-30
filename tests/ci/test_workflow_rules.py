@@ -189,6 +189,15 @@ class WorkflowRulesTest(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertEqual(gate_problems(text), [])
 
+    def test_kong_gate_runs_tracer_check(self) -> None:
+        found = jobs(workflow_texts()["ci-kong.yml"])
+        self.assertIn("kong-plugin", found)
+        self.assertRegex(
+            found["kong-plugin"], r"(?m)^      - run: bash tests/kong/check_langfuse_tracer\.sh$"
+        )
+        self.assertRegex(found["kong-plugin"], r"(?m)^    needs: changes$")
+        self.assertRegex(found["kong-gate"], r"(?m)^    needs: \[.*\bkong-plugin\b.*\]$")
+
     def test_no_workflow_path_filter(self) -> None:
         self.assertEqual(path_filter_problems(GOOD), [])
         for key in ("paths", "paths-ignore"):

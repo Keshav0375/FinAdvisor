@@ -143,6 +143,7 @@ compose up -d --wait --wait-timeout "$WAIT_TIMEOUT_S" || fail "up --wait failed 
 states="$(compose ps -a --format json)"
 printf '%s\n' "$states" | check_states || fail "service states wrong: $(printf '%s\n' "$states" | check_states 2>&1 || true)"
 echo "ok: postgres, kafka, valkey, kong, api healthy; migrate exited 0 (stack up beside stray listeners)"
+echo "ok: check_compose.sh::kong_healthy_with_plugin"
 for pid in "${STRAY_PIDS[@]}"; do kill -0 "$pid" 2>/dev/null || fail "stray listener $pid died"; done
 echo "ok: stray listeners untouched"
 

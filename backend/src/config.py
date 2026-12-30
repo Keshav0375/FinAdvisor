@@ -7,7 +7,7 @@ from datetime import date
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Values that mean "not filled in". Compared case-insensitively against the stripped secret.
@@ -273,6 +273,14 @@ class Settings(BaseSettings):
     def _url_safe(cls, value: str | None) -> str | None:
         if value is None:
             return None
+        return _http_url(value, LOCAL_HTTP_HOSTS.__contains__, "localhost")
+
+    @field_validator("langfuse_host", mode="after")
+    @classmethod
+    def _langfuse_host_safe(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # A disabled install may hold the placeholder of .env.example.
+        if not value or not info.data.get("langfuse_enabled"):
+            return value
         return _http_url(value, LOCAL_HTTP_HOSTS.__contains__, "localhost")
 
     @field_validator("kong_llm_base_url", mode="after")

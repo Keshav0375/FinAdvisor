@@ -120,7 +120,7 @@ class TestLangfuse:
 
     def test_enabled_with_keys_ok(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("LANGFUSE_ENABLED", "true")
-        monkeypatch.setenv("LANGFUSE_HOST", "http://langfuse.test.invalid")
+        monkeypatch.setenv("LANGFUSE_HOST", "https://langfuse.test.invalid")
         monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "unit-lf-public")
         monkeypatch.setenv("LANGFUSE_SECRET_KEY", "unit-lf-secret")
         assert build().langfuse_enabled is True
@@ -132,6 +132,28 @@ class TestLangfuse:
         monkeypatch.setenv("LANGFUSE_PROMPT_TIMEOUT_S", "0")
         with pytest.raises(ValidationError):
             build()
+
+
+def test_langfuse_host_checked_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "unit-lf-public")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "unit-lf-secret")
+    monkeypatch.setenv("LANGFUSE_ENABLED", "true")
+    for host in ("http://langfuse.example.com", "https://u:s3cret-pw@host", ""):
+        monkeypatch.setenv("LANGFUSE_HOST", host)
+        with pytest.raises(ValidationError) as exc:
+            build()
+        message = str(exc.value)
+        assert "LANGFUSE_HOST" in message, host
+        assert "s3cret-pw" not in message
+        if host:
+            assert host not in message
+
+    monkeypatch.setenv("LANGFUSE_HOST", "http://localhost:3000")
+    assert build().langfuse_enabled is True
+
+    monkeypatch.setenv("LANGFUSE_ENABLED", "false")
+    monkeypatch.setenv("LANGFUSE_HOST", "REPLACE_ME")
+    assert build().langfuse_host == "REPLACE_ME"
 
 
 class TestModels:

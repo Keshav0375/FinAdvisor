@@ -41,6 +41,7 @@ from tests.llm_gateway.support import (
     drain,
     error,
     gateway_over,
+    line,
     make_request,
     reply,
     sse_lines,
@@ -508,3 +509,51 @@ async def test_no_row_for_error_status(
     await drain(transport)
 
     assert ledger.rows == []
+
+
+async def test_null_max_completion_tokens_is_estimated(logs: Logs) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, content=b"{}")
+
+    settings = build_settings()
+    ledger = FakeLedger()
+    async with client(handler) as http:
+        transport = KongTransport(settings, http, ledger)
+        body = {**AUX_BODY, "max_completion_tokens": None}
+        await transport.post_json("aux", body, 5, request_id="req-1")
+        await drain(transport)
+
+    assert [(r["estimated"], r["tokens_out"]) for r in ledger.rows] == [
+        (True, settings.answer_max_completion_tokens)
+    ]
+
+
+async def test_ids_are_read_at_stream_open(logs: Logs) -> None:
+    ledger = FakeLedger()
+    async with client(lambda _: ok()) as http:
+        transport = KongTransport(build_settings(), http, ledger)
+        with structlog.contextvars.bound_contextvars(request_id="req-first"):
+            async with transport.stream("answer", {"model": TERRA}) as response:
+                structlog.contextvars.bind_contextvars(request_id="req-later")
+                async for _ in response.aiter_bytes():
+                    pass
+        await drain(transport)
+
+    assert [r["request_id"] for r in ledger.rows] == ["req-first"]
+
+
+async def test_usage_on_a_chunk_with_choices_is_estimated(logs: Logs) -> None:
+    lines = sse_lines([ANSWER], usage=None)
+    usage = {"prompt_tokens": 100, "completion_tokens": 20}
+    lines.insert(1, line({"choices": [{"index": 0, "delta": {}}], "usage": usage}))
+    settings = build_settings()
+    ledger = FakeLedger()
+    gateway = gateway_over(settings, lambda _: reply(lines), ledger)
+
+    await collect(gateway, make_request(settings))
+    await drain(gateway._transport)
+
+    assert [r["estimated"] for r in ledger.rows] == [True]

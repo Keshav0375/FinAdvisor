@@ -148,6 +148,9 @@ services:
       AUX_MODEL: ${AUX_MODEL:-gpt-6-luna}
       OFFLINE_MODEL: ${OFFLINE_MODEL:-gpt-6.2-sol}
       EMBED_MODEL: ${EMBED_MODEL:-text-embedding-3-small}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 5s
