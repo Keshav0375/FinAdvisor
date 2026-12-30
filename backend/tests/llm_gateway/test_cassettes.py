@@ -79,7 +79,9 @@ CASES: dict[str, tuple[str, list[Event], int, Row | None]] = {
 @pytest.mark.parametrize("name", list(CASES))
 async def test_all_replay_offline(name: str) -> None:
     role, expected, served, row = CASES[name]
-    assert {path.stem for path in CASSETTE_DIR.glob("openai_*.json")} == set(CASES)
+    # openai_embeddings is replayed by tests/unit/test_embed.py.
+    names = {path.stem for path in CASSETTE_DIR.glob("openai_*.json")}
+    assert names == set(CASES) | {"openai_embeddings"}
     text = (CASSETTE_DIR / f"{name}.json").read_text(encoding="utf-8")
     assert not FORBIDDEN_TEXT.search(text)
     settings = build_settings()

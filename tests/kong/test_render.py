@@ -152,12 +152,31 @@ class RenderTest(RenderCase):
                 self.assertFalse(out.exists())
 
     def test_debug_log_level_refused(self) -> None:
+        for level in ("", "info", "notice", "warn", "error", "crit", "alert", "emerg"):
+            with self.subTest(allowed=level):
+                self.config(KONG_LOG_LEVEL=level)
+        for level in ("debug", "debug ", " debug", "DEBUG", "verbose"):
+            with self.subTest(refused=level):
+                result, out = self.render(KONG_LOG_LEVEL=level)
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("KONG_LOG_LEVEL", result.stderr)
+                self.assertNotIn(OPENAI, output)
+                self.assertNotIn(PRIMARY, output)
+                self.assertFalse(out.exists())
+
+    def test_placeholder_in_value_refused(self) -> None:
         self.config()
-        result, out = self.render(KONG_LOG_LEVEL="debug")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("KONG_LOG_LEVEL", result.stderr)
-        self.assertNotIn(OPENAI, result.stdout + result.stderr)
-        self.assertFalse(out.exists())
+        for name, template in (("EMBED_MODEL", "{}"), ("OPENAI_UPSTREAM_URL", "http://{}")):
+            for marker in ("__OPENAI_API_KEY__", "__KONG_LLM_API_KEY__"):
+                with self.subTest(name=name, marker=marker):
+                    result, out = self.render(**{name: template.format(marker)})
+                    output = result.stdout + result.stderr
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertRegex(result.stderr, rf"\b{name}\b")
+                    self.assertNotIn(OPENAI, output)
+                    self.assertNotIn(PRIMARY, output)
+                    self.assertFalse(out.exists())
 
     def test_rate_limit(self) -> None:
         spike = re.search(rf"(?m)^{RATE}:\s*(\S+)", read("docs/spikes/S-L1.md"))
@@ -232,9 +251,9 @@ class SettingsTest(RenderCase):
             ("DEGRADE_MODEL", "gpt-6-luna"),
             ("AUX_MODEL", "gpt-6-luna"),
             ("OFFLINE_MODEL", "gpt-6.2-sol"),
+            ("EMBED_MODEL", "text-embedding-3-small"),
         ):
             self.assertIn(f"{name}: ${{{name}:-{model}}}", lines)
-        self.assertIn("EMBED_MODEL: text-embedding-3-small", lines)
 
     def test_image_settings(self) -> None:
         found = instructions()

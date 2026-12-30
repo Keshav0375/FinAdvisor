@@ -20,7 +20,7 @@ from src.auth.principal import Principal, scope_session
 from src.config import Settings
 from src.db.session import build_engine
 from src.retrieval import retriever
-from src.retrieval.interfaces import EmbedUnavailable, InputType, RetrievalResult
+from src.retrieval.interfaces import EmbedUnavailable, RetrievalResult
 from tests.integration.rls_support import World, password
 from tests.integration.test_v3_schema import CLOSED, _insert, _row, _years
 from tests.test_migrations import _admin_url
@@ -38,15 +38,15 @@ def _vector(axis: int) -> list[float]:
 
 
 class FakeEmbedder:
-    """Stands in for Voyage, which costs money; always the vector of axis 0."""
+    """Stands in for EmbedClient, which costs money; always the vector of axis 0."""
 
     def __init__(self, fail: bool = False, dim: int = 1024) -> None:
         self.fail = fail
         self.dim = dim
-        self.calls: list[tuple[list[str], InputType]] = []
+        self.calls: list[list[str]] = []
 
-    async def embed(self, texts: list[str], input_type: InputType) -> list[list[float]]:
-        self.calls.append((texts, input_type))
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        self.calls.append(texts)
         if self.fail:
             raise EmbedUnavailable("down")
         return [_vector(0)[: self.dim] for _ in texts]
@@ -117,7 +117,7 @@ async def test_as_of_hard_filter(world: World, conn: asyncpg.Connection) -> None
         embedder = FakeEmbedder()
         old = await _retrieve(session, world.a, embedder=embedder)
         new = await _retrieve(session, world.a, as_of=IN_2021)
-    assert embedder.calls == [(["custody"], "query")]
+    assert embedder.calls == [["custody"]]
     assert _ids(old) == {first} and _ids(new) == {second}
     assert not old.degraded and not old.passages[0].retrieval_degraded
     passage = old.passages[0]
@@ -158,17 +158,17 @@ async def test_rrf_k60_math(world: World, conn: asyncpg.Connection) -> None:
 async def test_active_generation_only_and_hnsw_used(world: World, conn: asyncpg.Connection) -> None:
     await conn.execute(
         "INSERT INTO embedding_generations (gen, model_id, dim, status) "
-        "VALUES (2, 'voyage-4', 1024, 'building')"
+        "VALUES (3, 'text-embedding-3-small', 1024, 'building')"
     )
-    current = await _chunk(conn, world.a, "custody gen one", axis=1)
-    half_built = await _chunk(conn, world.a, "custody gen two", embed_gen=2)
+    current = await _chunk(conn, world.a, "custody gen two", axis=1)
+    half_built = await _chunk(conn, world.a, "custody gen three", embed_gen=3)
     async with _as_app(world, world.a) as session:
         assert _ids(await _retrieve(session, world.a)) == {current}
         # The table is tiny, so the planner would rather scan and sort; forbid both.
         for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
             await session.execute(text(f"SET LOCAL {setting} = off"))
         plan = await session.execute(
-            text("EXPLAIN " + retriever.statement(1, dense=True)),
+            text("EXPLAIN " + retriever.statement(2, dense=True)),
             {
                 "embedding": str(_vector(0)),
                 "query": "custody",
@@ -178,10 +178,12 @@ async def test_active_generation_only_and_hnsw_used(world: World, conn: asyncpg.
                 "rrf_k": 60,
             },
         )
-        assert "chunks_embedding_gen1_hnsw" in "\n".join(row[0] for row in plan)
-    await conn.execute("UPDATE tenants SET active_embed_gen = 2 WHERE id = $1", world.a["tenant"])
+        assert "chunks_embedding_gen2_hnsw" in "\n".join(row[0] for row in plan)
+    await conn.execute("UPDATE tenants SET active_embed_gen = 3 WHERE id = $1", world.a["tenant"])
     async with _as_app(world, world.a) as session:
-        assert _ids(await _retrieve(session, world.a)) == {half_built}
+        result = await _retrieve(session, world.a)
+    assert _ids(result) == {half_built}
+    assert not result.degraded
 
 
 _CUSTOM = {
@@ -235,6 +237,53 @@ async def test_degrades_to_fts_only(
         assert late.degraded and late.passages[0].retrieval_degraded
         assert _ids(late) == {found} and late.passages[0].rrf == pytest.approx(1 / 61)
         await _assert_untouched(session, world.a)
+
+
+async def test_or_words_without_vector(
+    world: World, conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = await _chunk(conn, world.a, "custody rules", axis=None)
+    down = FakeEmbedder(fail=True)
+    async with _as_app(world, world.a) as session:
+        # Any word matches, and operators in the question stay plain text.
+        for query in ("custody zebra", '-custody "rule'):
+            result = await _retrieve(session, world.a, query=query, embedder=down)
+            assert result.degraded and _ids(result) == {found}, query
+        empty = await _retrieve(session, world.a, query="", embedder=down)
+        assert _ids(empty) == set()
+        # A URL lexeme holds '&': the query only has to run.
+        await _retrieve(session, world.a, query="see example.com/a?x=1&y=2", embedder=down)
+
+        # With a vector all words are still needed.
+        healthy = await _retrieve(session, world.a, query="custody zebra")
+        assert not healthy.degraded and healthy.passages == []
+        statement = retriever.statement(2, dense=True)
+        assert "websearch_to_tsquery" in statement and "plainto_tsquery" not in statement
+
+        # So do they after a dense timeout. The slow leg needs a row to sleep on.
+        await _chunk(conn, world.a, "unrelated words")
+        slow = retriever._DENSE.replace(
+            "upper_inf(system_range)", "upper_inf(system_range) AND pg_sleep(2) IS NOT NULL"
+        )
+        monkeypatch.setattr(retriever, "_DENSE", slow)
+        late = await _retrieve(session, world.a, query="custody zebra", RETRIEVAL_TIMEOUT_MS="300")
+        assert late.degraded and late.passages == []
+
+
+async def test_other_model_is_full_text_only(
+    world: World, conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dense_only = await _chunk(conn, world.a, "unrelated words")
+    by_word = await _chunk(conn, world.a, "custody rules", axis=None)
+    monkeypatch.setattr(retriever, "log", structlog.get_logger())
+    async with _as_app(world, world.a) as session:
+        same = await _retrieve(session, world.a)
+        assert _ids(same) == {dense_only, by_word} and not same.degraded
+        with capture_logs() as logs:
+            other = await _retrieve(session, world.a, EMBED_MODEL="text-embedding-3-large")
+    assert _ids(other) == {by_word} and other.degraded
+    reasons = [e["reason"] for e in logs if e["event"] == "retrieval_degraded"]
+    assert reasons == ["embed_model_mismatch"]
 
 
 async def test_both_legs_time_out(
