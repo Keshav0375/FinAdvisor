@@ -132,8 +132,9 @@ or first dump the data with the old `pgvector/pgvector:0.8.5-pg16` image.
 ## Entrypoints and migrations
 
 Outside compose, the settings come from the environment or from `backend/.env`, not from the `.env` in
-the repo root. Copy `.env.example` to `backend/.env` and fill `DB_*` and `FA_*_PASSWORD` first. `migrate`
-uses the admin login of that file. The api refuses that login, so give it `fa_app`.
+the repo root. Copy `.env.example` to `backend/.env` and fill `DB_*`, `FA_*_PASSWORD` and
+`KONG_LLM_API_KEY` first. `migrate` uses the admin login of that file. The api refuses that login, so
+give it `fa_app`.
 
 ```bash
 cd backend && poetry install --with dev
