@@ -1,7 +1,10 @@
-"""Exact answer cache in Postgres (arch 12.6, ADR-048).
+"""Exact answer cache in Valkey (arch 04 4.13 and 12.6, ADR-048, ADR-058).
 
-Every call runs in the caller's transaction, where the principal settings (`app.tenant_id` and the
-rest) are set: row-level security is what keeps tenants apart. Nothing here logs.
+No row-level security stands behind `get` and `put`: the tenant border is the key name,
+`fa:ac:{tenant_id}:{sha256}` (also the tenant inside the hash), so `tenant_id` is always
+`Principal.tenant_id`, never a value from the request body. Every cited chunk is still re-read
+under RLS. A Valkey error is a miss; only the operation and the error class are logged, because
+an error message can hold a key or an answer.
 """
 
 from __future__ import annotations
@@ -14,27 +17,17 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, NamedTuple
 
+import structlog
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from valkey.asyncio import Valkey
+
+log = structlog.get_logger()
 
 # Part of the hashed value: raise it when the meaning of a key field changes.
 _KEY_VERSION = 1
 
-_GET = text(
-    """SELECT answer, citations, source_document_ids FROM answer_cache
-    WHERE cache_key = :key AND expires_at > now()"""
-)
-_PUT = text(
-    """INSERT INTO answer_cache
-        (tenant_id, cache_key, answer, citations, source_document_ids, expires_at)
-    VALUES (current_setting('app.tenant_id')::uuid, :key, :answer, CAST(:citations AS jsonb),
-        :source_document_ids, now() + make_interval(secs => :ttl_s))
-    ON CONFLICT (tenant_id, cache_key) DO UPDATE SET
-        answer = EXCLUDED.answer,
-        citations = EXCLUDED.citations,
-        source_document_ids = EXCLUDED.source_document_ids,
-        expires_at = EXCLUDED.expires_at"""
-)
 _CHUNKS = text(
     """SELECT id, content, parent_id FROM chunks
     WHERE id = ANY(:chunk_ids)
@@ -53,6 +46,14 @@ class CachedAnswer:
 class CitedChunk(NamedTuple):
     content: str
     parent_id: uuid.UUID | None
+
+
+class _Entry(BaseModel):
+    """The stored JSON value of one key."""
+
+    answer: str
+    citations: list[dict[str, Any]]
+    source_document_ids: list[uuid.UUID]
 
 
 def cache_key(
@@ -96,25 +97,36 @@ def _chunk_ids(citations: list[dict[str, Any]]) -> list[uuid.UUID]:
     return list(dict.fromkeys(uuid.UUID(citation["chunk_id"]) for citation in citations))
 
 
-async def get(session: AsyncSession, key: str) -> CachedAnswer | None:
-    """The unexpired entry of the session's tenant, or None.
+def _name(tenant_id: uuid.UUID, key: str) -> str:
+    return f"fa:ac:{tenant_id}:{key}"
 
-    A hit is not yet releasable: the caller passes `chunk_ids` to `refetch_cited_chunks` and runs
-    the verifiers again.
+
+async def get(client: Valkey, tenant_id: uuid.UUID, key: str) -> CachedAnswer | None:
+    """The unexpired entry of the tenant, or None.
+
+    `tenant_id` is `Principal.tenant_id`, never from the request body. A hit is not yet
+    releasable: the caller passes `chunk_ids` to `refetch_cited_chunks` and runs the verifiers
+    again.
     """
-    row = (await session.execute(_GET, {"key": key})).one_or_none()
-    if row is None:
+    try:
+        raw: bytes | None = await client.get(_name(tenant_id, key))
+        if raw is None:
+            return None
+        entry = _Entry.model_validate_json(raw)
+        return CachedAnswer(
+            answer=entry.answer,
+            citations=entry.citations,
+            source_document_ids=entry.source_document_ids,
+            chunk_ids=_chunk_ids(entry.citations),
+        )
+    except Exception as exc:  # not only ValkeyError: a value that does not parse is a miss too
+        log.warning("valkey_error", operation="get", error_type=type(exc).__name__)
         return None
-    return CachedAnswer(
-        answer=row.answer,
-        citations=row.citations,
-        source_document_ids=list(row.source_document_ids),
-        chunk_ids=_chunk_ids(row.citations),
-    )
 
 
 async def put(
-    session: AsyncSession,
+    client: Valkey,
+    tenant_id: uuid.UUID,
     key: str,
     answer: str,
     citations: list[dict[str, Any]],
@@ -125,21 +137,23 @@ async def put(
 ) -> None:
     """Store or replace the answer of a `complete` turn; any other status writes nothing.
 
-    `answer` is already redacted; `ttl_s` is `Settings.answer_cache_ttl_s`. The caller commits.
+    `tenant_id` is `Principal.tenant_id`, never from the request body. `answer` is already
+    redacted; `ttl_s` is `Settings.answer_cache_ttl_s`.
     """
     if status != "complete":
         return
     _chunk_ids(citations)  # fails here, not on a later hit, when a citation has no chunk id
-    await session.execute(
-        _PUT,
+    value = json.dumps(
         {
-            "key": key,
             "answer": answer,
-            "citations": json.dumps(citations),
-            "source_document_ids": list(source_document_ids),
-            "ttl_s": ttl_s,
-        },
+            "citations": citations,
+            "source_document_ids": [str(i) for i in source_document_ids],
+        }
     )
+    try:
+        await client.set(_name(tenant_id, key), value, ex=ttl_s)
+    except Exception as exc:  # a broken cache never fails a turn
+        log.warning("valkey_error", operation="put", error_type=type(exc).__name__)
 
 
 async def refetch_cited_chunks(

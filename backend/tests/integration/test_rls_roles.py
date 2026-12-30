@@ -60,7 +60,7 @@ WHERE x.grantee <> x.owner AND coalesce(r.rolname, 'PUBLIC') NOT LIKE 'finadviso
 
 def _expected_grants() -> set[str]:
     read = "chunks documents document_versions tenants users embedding_generations"
-    subject = "conversations messages turn_events feedback answer_cache outbox langfuse_usage"
+    subject = "conversations messages turn_events feedback outbox langfuse_usage"
     grants = [
         ("fa_app", "SELECT", f"{read} {subject} llm_ledger"),
         ("fa_app", "INSERT", f"{subject} llm_ledger"),
@@ -72,12 +72,11 @@ def _expected_grants() -> set[str]:
         ("fa_worker", "INSERT", "erasure_ledger erasure_proof eval_scores"),
         ("fa_worker", "UPDATE", "chunks documents document_versions"),
         ("fa_worker", "UPDATE", "ingest_jobs quarantine_items outbox"),
-        ("fa_worker", "DELETE", "chunks documents document_versions answer_cache"),
+        ("fa_worker", "DELETE", "chunks documents document_versions"),
         (
             "fa_worker",
             "SELECT",
-            "answer_cache.tenant_id answer_cache.cache_key answer_cache.source_document_ids "
-            "answer_cache.expires_at tenants.id tenants.corpus_epoch tenants.active_embed_gen "
+            "tenants.id tenants.corpus_epoch tenants.active_embed_gen "
             "embedding_generations.gen embedding_generations.model_id embedding_generations.dim "
             "embedding_generations.status",
         ),
@@ -145,18 +144,6 @@ async def test_policies_are_exactly_the_expected_ones(conn: asyncpg.Connection) 
         "SELECT tablename || '.' || policyname FROM pg_policies WHERE schemaname = 'public'"
     )
     assert {row[0] for row in rows} == EXPECTED_POLICIES | {"v2_chunks.chunk_visibility"}
-
-
-async def test_worker_cannot_read_answer(world: World) -> None:
-    async with session(world.database, "fa_worker") as db, principal(db, world.a["tenant"]):
-        await denied(db, "SELECT answer FROM answer_cache")
-        await denied(db, "SELECT citations FROM answer_cache")
-        assert (
-            await db.execute(
-                "DELETE FROM answer_cache WHERE expires_at > now() - interval '100 years'"
-            )
-            == "DELETE 1"
-        )
 
 
 async def test_startup_refuses_unsafe_role(

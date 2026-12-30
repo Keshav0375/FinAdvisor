@@ -30,7 +30,7 @@ SUBPROCESS_TIMEOUT_S = 120
 
 # Every kept test that used `requires_db` before E0-T12, per file (E0-T16 removed the v2 ones).
 FORMER_REQUIRES_DB = {
-    "test_migrations.py": 6,  # one added later: a failure inside a revision
+    "test_migrations.py": 7,  # added later: a failing revision, the answer_cache roundtrip
     "test_probes_integration.py": 2,
 }
 # Integration tests added since, per file: the Kafka reachability test (E0-T12), the Postgres
@@ -43,11 +43,11 @@ ADDED_INTEGRATION = {
     "helpers/test_race_harness.py": 1,
     "integration/test_retrieval_sql.py": 16,
     "integration/test_v3_schema.py": 6,
-    "integration/test_answer_cache.py": 14,
+    "integration/test_answer_cache.py": 13,
     "integration/test_leak_matrix.py": 29,
     # Embedding generations (E1-T10).
     "integration/test_generations.py": 16,
-    "integration/test_rls_roles.py": 23,
+    "integration/test_rls_roles.py": 22,
     "integration/test_wrong_cell.py": 2,
     "integration/test_principal.py": 6,
 }
@@ -321,7 +321,8 @@ def _make_dry_run(target: str, **env: str) -> str:
 
 
 def test_make_deps_up_starts_postgres_kafka_and_migrate() -> None:
-    assert "up -d --wait --wait-timeout 300 postgres kafka migrate" in _make_dry_run("deps-up")
+    up = "up -d --wait --wait-timeout 300 postgres kafka migrate valkey"
+    assert up in _make_dry_run("deps-up")
 
 
 def test_make_wait_timeout_is_a_variable() -> None:

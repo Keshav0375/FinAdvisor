@@ -1,4 +1,4 @@
-# Test entry points. `make test-integration` starts postgres, kafka and the migrate job with docker
+# Test entry points. `make test-integration` starts postgres, kafka, valkey and the migrate job with docker
 # compose, runs the integration tests with REQUIRE_SERVICES=1 (a missing service fails, never
 # skips) and always tears the stack down afterwards. It needs no real secrets: it defaults to the
 # committed demo values in .env.integration.
@@ -10,7 +10,7 @@
 #                            teardown never touches the volumes of a dev stack
 #   COMPOSE_WAIT_TIMEOUT_S   seconds `up --wait` waits for healthy services (default 300)
 #   PYTEST                   test runner command (default `poetry run pytest`)
-# Host ports (POSTGRES_HOST_PORT, KAFKA_HOST_PORT, DB_PORT) come from ENV_FILE: copy it to change
+# Host ports (POSTGRES_HOST_PORT, KAFKA_HOST_PORT, VALKEY_HOST_PORT, DB_PORT) come from ENV_FILE: copy it to change
 # them, for example to run two worktrees side by side.
 
 ifneq ($(filter test-integration,$(MAKECMDGOALS)),)
@@ -23,7 +23,7 @@ COMPOSE_WAIT_TIMEOUT_S ?= 300
 INTEGRATION_PROJECT ?= fa-integration
 
 COMPOSE = docker compose --env-file $(ENV_FILE)
-DEPS_UP = $(COMPOSE) up -d --wait --wait-timeout $(COMPOSE_WAIT_TIMEOUT_S) postgres kafka migrate
+DEPS_UP = $(COMPOSE) up -d --wait --wait-timeout $(COMPOSE_WAIT_TIMEOUT_S) postgres kafka migrate valkey
 DEPS_DOWN = $(COMPOSE) down -v
 
 # Value of KEY: its last KEY=value line in ENV_FILE, surrounding quotes removed. The file is read
@@ -55,6 +55,7 @@ test-integration: export FA_APP_PASSWORD = $(call dotenv,FA_APP_PASSWORD)
 test-integration: export FA_WORKER_PASSWORD = $(call dotenv,FA_WORKER_PASSWORD)
 test-integration: export FA_EVAL_PASSWORD = $(call dotenv,FA_EVAL_PASSWORD)
 test-integration: export KAFKA_BOOTSTRAP = localhost:$(or $(call dotenv,KAFKA_HOST_PORT),9092)
+test-integration: export VALKEY_URL = redis://localhost:$(or $(call dotenv,VALKEY_HOST_PORT),6379)/0
 test-integration:
 	@test -f $(ENV_FILE) || { echo "$(ENV_FILE) not found" >&2; exit 1; }
 	trap '$(DEPS_DOWN)' EXIT INT TERM; \

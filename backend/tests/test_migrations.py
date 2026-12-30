@@ -33,7 +33,7 @@ from tests.conftest import TEST_DATABASE_URL, TEST_ENV, require_service
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = BACKEND_DIR / "db" / "schema.sql"
 CLI_TIMEOUT_S = 120
-HEAD = "0005"
+HEAD = "0006"
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("postgres_available", "pg_tools")]
 
@@ -301,3 +301,35 @@ def test_downgrade_to_base_leaves_only_alembic_version(new_database: Callable[[]
         database, "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'pgcrypto')"
     )
     assert sorted(extensions) == ["pgcrypto", "vector"]
+
+
+# Owner and grants of answer_cache, which `_dump` leaves out.
+_ANSWER_CACHE_ACCESS = """SELECT line FROM (
+  SELECT 'owner ' || relowner::regrole::text AS line
+    FROM pg_class WHERE oid = 'answer_cache'::regclass
+  UNION ALL
+  SELECT 'table ' || a.grantee::regrole::text || ' ' || a.privilege_type
+    FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'answer_cache'::regclass
+  UNION ALL
+  SELECT 'column ' || t.attname || ' ' || a.grantee::regrole::text || ' ' || a.privilege_type
+    FROM pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = 'answer_cache'::regclass
+) s ORDER BY line"""
+
+
+def test_answer_cache_dropped_and_roundtrip(new_database: Callable[[], str]) -> None:
+    database = new_database()
+    gone = "SELECT to_regclass('public.answer_cache') IS NULL"
+    _alembic(database, "upgrade", "0005")
+    dump, access = _dump(database), _scalars_sync(database, _ANSWER_CACHE_ACCESS)
+    assert "owner fa_owner" in access
+
+    _alembic(database, "upgrade", "head")
+    assert _scalars_sync(database, gone) == [True]
+    _alembic(database, "downgrade", "0005")
+    assert _dump(database) == dump
+    assert _scalars_sync(database, _ANSWER_CACHE_ACCESS) == access
+
+    _alembic(database, "downgrade", "base")
+    _alembic(database, "upgrade", "head")
+    assert _scalars_sync(database, gone) == [True]
+    assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == [HEAD]

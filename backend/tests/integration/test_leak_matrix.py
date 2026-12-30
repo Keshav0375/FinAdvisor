@@ -60,7 +60,7 @@ async def test_cross_tenant_read(
 ) -> None:
     own = _principal_ids(world, role)
     tables = await _readable(conn, role)
-    assert "chunks" in tables or "answer_cache" in tables
+    assert "chunks" in tables
     async with session(world.database, role) as db, principal(db, own["tenant"], own["user"]):
         for table in tables:
             assert await _count(conn, table, world.b["tenant"]) > 0, table
@@ -135,7 +135,7 @@ async def test_each_role_can_do_its_own_work(world: World) -> None:
         "VALUES ($1, 'p', 'm', 1, 1, 0.5)"
     )
     async with session(world.database, "fa_app") as db, principal(db, a["tenant"], a["user"]):
-        for table in (*SUBJECT_TABLES, "answer_cache", "outbox"):
+        for table in (*SUBJECT_TABLES, "outbox"):
             await db.execute(*insert_sql(table, row_for(table, a)))
         await db.execute(ledger, uuid.uuid4())
         assert await db.fetchval("SELECT sum(cost_usd) FROM llm_ledger") > 0
@@ -203,7 +203,7 @@ async def test_update_into_public(
         # The tables where this role has an update policy refuse the new row; elsewhere no row
         # can be updated at all.
         writable = {
-            "fa_app": {*SUBJECT_TABLES, "answer_cache", "outbox", "users"},
+            "fa_app": {*SUBJECT_TABLES, "outbox", "users"},
             "fa_worker": set(TENANT_TABLES) - {"users", "messages", *SUBJECT_TABLES},
             "fa_eval": set(),
         }[role]
@@ -223,7 +223,7 @@ async def test_app_cannot_write_public_even_as_public_principal(world: World) ->
         session(world.database, "fa_app") as db,
         principal(db, public["tenant"], public["user"], role="admin"),
     ):
-        for table in (*SUBJECT_TABLES, "answer_cache", "outbox"):
+        for table in (*SUBJECT_TABLES, "outbox"):
             await violates_rls(db, *insert_sql(table, row_for(table, public)))
             await violates_rls(
                 db,

@@ -123,7 +123,7 @@ jobs:
   backend-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Throwaway pgvector and single-node Kafka (same tags as docker-compose.yml, see
+    # Throwaway pgvector, single-node Kafka and Valkey (same tags as docker-compose.yml, see
     # ci/pg_major). The database password is built from the run id: a service block cannot read the
     # job env, so the same expression stands in the service env and in the job env below
     # (tests/ci/test_ci_workflow.py checks that they match).
@@ -164,6 +164,15 @@ jobs:
           --health-timeout 10s
           --health-retries 10
           --health-start-period 20s
+      valkey:
+        image: valkey/valkey:8.1.13-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       DB_HOST: localhost
       DB_PORT: "5432"
@@ -179,6 +188,7 @@ jobs:
       ANTHROPIC_API_KEY: ci-unused-anthropic-key
       ANTHROPIC_BASE_URL: https://api.anthropic.com
       KAFKA_BOOTSTRAP: localhost:9092
+      VALKEY_URL: redis://localhost:6379/0
       # An unreachable service or a missing psql/pg_dump fails the run instead of skipping tests.
       REQUIRE_SERVICES: "1"
     defaults:
@@ -222,7 +232,7 @@ jobs:
       - name: Apply migrations
         run: poetry run python -m src.entrypoint jobs migrate
 
-      - name: Integration tests (Postgres, Kafka)
+      - name: Integration tests (Postgres, Kafka, Valkey)
         # pipefail keeps pytest's exit code through tee; the log feeds the skip check below.
         run: |
           set -o pipefail
