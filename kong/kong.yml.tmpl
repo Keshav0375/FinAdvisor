@@ -15,7 +15,8 @@
        "plugins": [
          {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
          {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
-         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}},
+         {"name": "langfuse-tracer", "config": {__LANGFUSE__"route": "answer", "model": "__ANSWER_MODEL__", "price_in": 1.00, "price_cached_in": 0.05, "price_out": 5.00}}
        ]}]},
     {"name": "llm-degrade", "url": "__CHAT_BASE__/v1/chat/completions",
      "retries": 0, "read_timeout": 65000, "write_timeout": 65000,
@@ -23,7 +24,8 @@
        "plugins": [
          {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
          {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
-         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}},
+         {"name": "langfuse-tracer", "config": {__LANGFUSE__"route": "degrade", "model": "__DEGRADE_MODEL__", "price_in": 0.10, "price_cached_in": 0.01, "price_out": 0.50}}
        ]}]},
     {"name": "llm-aux", "url": "__CHAT_BASE__/v1/chat/completions",
      "retries": 0, "read_timeout": 65000, "write_timeout": 65000,
@@ -31,7 +33,8 @@
        "plugins": [
          {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
          {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
-         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}},
+         {"name": "langfuse-tracer", "config": {__LANGFUSE__"route": "aux", "model": "__AUX_MODEL__", "price_in": 0.10, "price_cached_in": 0.01, "price_out": 0.50}}
        ]}]},
 # offline-begin
     {"name": "llm-offline", "url": "__CHAT_BASE__/v1/chat/completions",
@@ -40,7 +43,8 @@
        "plugins": [
          {"name": "key-auth", "config": {"key_names": ["apikey"], "key_in_query": false, "hide_credentials": true}},
          {"name": "rate-limiting", "config": {"minute": __RATE__, "policy": "local", "limit_by": "consumer"}},
-         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}}
+         {"name": "request-transformer", "config": {"remove": {"headers": ["Authorization", "Accept-Encoding"]}, "add": {"headers": ["Authorization:Bearer __OPENAI_API_KEY__", "Accept-Encoding:identity"]}}},
+         {"name": "langfuse-tracer", "config": {__LANGFUSE__"route": "offline", "model": "__OFFLINE_MODEL__", "price_in": 2.00, "price_cached_in": 0.10, "price_out": 10.00}}
        ]}]},
 # offline-end
     {"name": "llm-embeddings", "url": "http://localhost:32000",
@@ -55,7 +59,8 @@
            "auth": {"header_name": "Authorization", "header_value": "{vault://env/fa-openai-auth}"},
            "model": {"provider": "openai", "name": "__EMBED_MODEL__", "options": {
              __EMBED_UPSTREAM_URL__
-             "upstream_path": "/v1/embeddings"}}}}
+             "upstream_path": "/v1/embeddings"}}}},
+         {"name": "langfuse-tracer", "config": {__LANGFUSE__"route": "embeddings", "model": "__EMBED_MODEL__", "price_in": 0.02, "price_cached_in": 0.02, "price_out": 0}}
        ]}]}
   ]
 }

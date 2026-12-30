@@ -69,6 +69,7 @@ class LLMGateway:
                     request_id=request.request_id,
                     tenant_id=request.tenant_id,
                     turn_id=request.turn_id,
+                    prompt_version=request.prompt_version,
                 ) as response:
                     if response.status_code == 200:
                         async for event in _events(response, request.passages):

@@ -8,8 +8,10 @@ RUN apt-get update \
 USER kong
 COPY --chmod=0755 entrypoint.sh /opt/kong/entrypoint.sh
 COPY --chmod=0644 kong.yml.tmpl /opt/kong/kong.yml.tmpl
+# 0755, not 0644: --chmod also applies to the folder that COPY creates.
+COPY --chmod=0755 plugins/langfuse-tracer /usr/local/share/lua/5.1/kong/plugins/langfuse-tracer
 ENV KONG_DATABASE=off \
-    KONG_PLUGINS=bundled \
+    KONG_PLUGINS=bundled,langfuse-tracer \
     KONG_PROXY_LISTEN=0.0.0.0:8000 \
     KONG_ADMIN_LISTEN=off \
     KONG_STATUS_LISTEN=0.0.0.0:8100 \

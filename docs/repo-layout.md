@@ -20,10 +20,10 @@ in E1 and later epics.
 | `docker-compose.yml`, `docker-compose.override.yml`, `.env.example`, `.env.integration` | Local stack: postgres, kafka, valkey, kong, migrate, api. |
 | `.github/workflows/ci-backend.yml`, `ci-security.yml`, `ci-compose.yml`, `ci-kong.yml`, `.github/scripts/ci_gate.py`, `branch_rules.py`, `.gitleaks.toml`, `.trivyignore`, `ci/pg_major`, `backend/scripts/coverage_gate.sh` | PR gates, one workflow per job with one gate check each, the branch rules script, and the coverage limits: 80% of lines, 90% of changed lines (E0-T13, E0-T14, E2-T3, E2-T4). |
 | `.github/workflows/epic-flow.yml`, `pr-ticket.yml`, `.github/scripts/epic_flow.py` | Board automation: PR to ticket link, one ticket in progress at a time, next epic start; sets an empty `Ticket type` from the ticket's label. |
-| `kong/` | The Kong 3.9.5 image of the `/llm/*` model egress: a DB-less config template and the entrypoint that renders it. Only this container holds the OpenAI key (E2-T5). |
+| `kong/` | The Kong 3.9.5 image of the `/llm/*` model egress: a DB-less config template, the entrypoint that renders it and the `plugins/langfuse-tracer/` plugin, which sends one Langfuse generation per call without text (E2-T15). Only this container holds the OpenAI key (E2-T5). |
 | `scripts/` | the ADR-005 gateway policy guard, `check_pg_major.sh`, `check_no_skips.sh`. |
 | `tests/ci/`, `tests/compose/` | Stdlib tests of the CI scripts and workflows, and the compose acceptance check. |
-| `tests/kong/` | Tests of the Kong render and image settings, and `check_kong.sh`: the routes against a stub OpenAI. |
+| `tests/kong/` | Tests of the Kong render and image settings, `check_kong.sh` (the routes against a stub OpenAI) and `check_langfuse_tracer.sh` (the langfuse-tracer plugin against a stub Langfuse). |
 | `Makefile`, `pyproject.toml`, `poetry.lock` | Test entry points and the root tooling environment. |
 | `docs/` | CI, testing and this page. |
 

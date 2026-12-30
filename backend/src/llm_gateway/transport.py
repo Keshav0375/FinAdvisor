@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from collections.abc import AsyncIterator
 from datetime import date
 from typing import Any
@@ -18,12 +19,15 @@ from src.llm_gateway.meter import Ledger, cost_usd
 from src.llm_gateway.openai_adapter import usage_event
 from src.llm_gateway.parser import MAX_SSE_LINE_BYTES
 from src.llm_gateway.types import Role
+from src.observability.tracing import user_hash
 
 # Mirrors KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE=1m in kong/Dockerfile.
 KONG_MAX_BODY_BYTES = 1_048_576
 # Safety limits, not tunables (ASSUMPTION): the caller's wait, and the write's own limit.
 LEDGER_WAIT_S = 0.1
 LEDGER_WRITE_LIMIT_S = 5.0
+# The same set as kong/plugins/langfuse-tracer accepts. 128 is an ASSUMPTION.
+_HEADER_VALUE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 log = structlog.get_logger()
 
@@ -44,6 +48,30 @@ def _ids(
         "turn_id": turn_id or bound.get("turn_id"),
         "month": month or bound.get("budget_month"),
     }
+
+
+def _trace_headers(role: Role, ids: dict[str, Any], prompt_version: str | None) -> dict[str, str]:
+    """The `X-FA-*` headers and `traceparent`. Never raises; an unsafe value is left out."""
+    headers = {"X-FA-Trace-Sample": "1"}
+    try:
+        bound = structlog.contextvars.get_contextvars()
+        if bound.get("trace_sample") is False:
+            headers["X-FA-Trace-Sample"] = "0"
+        tenant_id = ids["tenant_id"]
+        values = {
+            "X-FA-Request-Id": ids["request_id"],
+            "X-FA-Tenant-Hash": None if tenant_id is None else user_hash(str(tenant_id)),
+            "X-FA-Prompt-Version": prompt_version if role in ("answer", "degrade") else None,
+            "traceparent": bound.get("traceparent"),
+        }
+        headers.update(
+            (name, value)
+            for name, value in values.items()
+            if isinstance(value, str) and _HEADER_VALUE.fullmatch(value)
+        )
+    except Exception as exc:
+        log.warning("trace_headers_failed", error=type(exc).__name__)
+    return headers
 
 
 class _UsageTap:
@@ -123,11 +151,13 @@ class KongTransport:
         tenant_id: UUID | None = None,
         turn_id: UUID | None = None,
         month: date | None = None,
+        prompt_version: str | None = None,
     ) -> AsyncIterator[httpx.Response]:
         """The open response, so the caller reads status, headers and the body as it arrives."""
         # Read now: an abandoned stream is closed later, in another task.
         ids = _ids(request_id, tenant_id, turn_id, month)
-        response = await self._send(role, body, stream=True)
+        headers = _trace_headers(role, ids, prompt_version)
+        response = await self._send(role, body, headers, stream=True)
         tap = _UsageTap()
         if response.is_success:
             tap.attach(response)
@@ -153,10 +183,12 @@ class KongTransport:
         tenant_id: UUID | None = None,
         turn_id: UUID | None = None,
         month: date | None = None,
+        prompt_version: str | None = None,
     ) -> dict[str, Any]:
         """One call, no retry. Raises `httpx.HTTPStatusError` on a non-2xx reply."""
         ids = _ids(request_id, tenant_id, turn_id, month)
-        response = await self._send(role, body, stream=False, timeout_s=timeout_s)
+        headers = _trace_headers(role, ids, prompt_version)
+        response = await self._send(role, body, headers, stream=False, timeout_s=timeout_s)
         response.raise_for_status()
         usage = None
         try:
@@ -203,7 +235,7 @@ class KongTransport:
                 default_out = (
                     0 if role == "embeddings" else self._settings.answer_max_completion_tokens
                 )
-                tokens_out = int(body.get("max_completion_tokens", default_out))
+                tokens_out = int(body.get("max_completion_tokens") or default_out)
                 counts = (tokens_in, 0, tokens_in, tokens_out)  # all input as cache writes
                 log.warning(
                     "ledger_usage_missing",
@@ -242,6 +274,7 @@ class KongTransport:
         self,
         role: Role,
         body: dict[str, Any],
+        headers: dict[str, str],
         *,
         stream: bool,
         timeout_s: float | None = None,
@@ -250,7 +283,10 @@ class KongTransport:
             "POST",
             f"{self._settings.kong_llm_base_url.rstrip('/')}/{role}",
             json=body,
-            headers={"apikey": self._settings.kong_llm_api_key.get_secret_value().strip()},
+            headers={
+                **headers,
+                "apikey": self._settings.kong_llm_api_key.get_secret_value().strip(),
+            },
             timeout=httpx.USE_CLIENT_DEFAULT if timeout_s is None else timeout_s,
         )
         # Answered here, not by Kong: its early 413 can be lost as a ReadError and then retried.
