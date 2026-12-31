@@ -27,6 +27,9 @@ KONG_MAX_BODY_BYTES = 1_048_576
 # Safety limits, not tunables (ASSUMPTION): the caller's wait, and the write's own limit.
 LEDGER_WAIT_S = 0.1
 LEDGER_WRITE_LIMIT_S = 5.0
+# A 429 body is read only for its error code, while the turn holds its slot (ASSUMPTION).
+ERROR_BODY_LIMIT_S = 1.0
+ERROR_BODY_MAX_BYTES = 65_536
 # The same set as kong/plugins/langfuse-tracer accepts. 128 is an ASSUMPTION.
 _HEADER_VALUE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
@@ -222,8 +225,7 @@ class KongTransport:
             tap.attach(response)
         try:
             if response.status_code == 429:
-                with contextlib.suppress(httpx.RequestError):
-                    await response.aread()  # the error code; unreadable is "code unknown"
+                await _read_error_body(response)
             self._observe(role, body, response)
             yield response
         finally:
@@ -393,6 +395,18 @@ class KongTransport:
         if _unbilled(response):
             self._close_call(request)
         return response
+
+
+async def _read_error_body(response: httpx.Response) -> None:
+    """Keep the body for its error code. Cut, slow or too big leaves it unread: code unknown."""
+    body = bytearray()
+    with contextlib.suppress(httpx.RequestError, TimeoutError):
+        async with asyncio.timeout(ERROR_BODY_LIMIT_S):  # in total; httpx limits only each read
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > ERROR_BODY_MAX_BYTES:
+                    return
+        response._content = bytes(body)  # what `aread` sets; it has no size limit
 
 
 def _kong_made(response: httpx.Response) -> bool:

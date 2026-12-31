@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -12,7 +13,24 @@ import pytest
 
 from src.config import Settings
 from src.llm_gateway.gateway import LLMGateway
-from tests.llm_gateway.support import ANSWER, collect, make_request, sse_reply
+from src.llm_gateway.shed import ShedLadder
+from src.llm_gateway.transport import KongTransport, build_http_client
+from src.llm_gateway.types import Role
+from tests.llm_gateway.support import (
+    ANSWER,
+    AlwaysAllowBudget,
+    FakeLedger,
+    ManualClock,
+    build_settings,
+    collect,
+    drain,
+    make_request,
+    read_head,
+    send_stream,
+    sse_lines,
+    sse_reply,
+    stub_server,
+)
 from tests.llm_gateway.test_degrade import (
     D1,
     D2,
@@ -212,3 +230,160 @@ async def test_late_low_reply_keeps_refused(case: str) -> None:
 
     assert await ask(gateway, settings) == [D2, DR]
     assert kong.take() == ["answer", "answer"]
+
+
+@pytest.mark.parametrize("end", [60.0, None], ids=["end_time", "no_end_time"])
+@pytest.mark.parametrize(("role", "model"), [("answer", "gpt-6.1-terra"), ("aux", "gpt-6-luna")])
+def test_late_reply_keeps_a_429_level(role: Role, model: str, end: float | None) -> None:
+    clock = ManualClock()
+    shed = ShedLadder(clock)
+    headers = {} if end is None else {"retry-after": str(end)}
+    shed.observe(role, model, httpx.Response(429, headers=headers, json=SLOW_DOWN))
+    clock.now = 5.0
+    late = tokens(1000, **{"x-ratelimit-reset-tokens": "120ms"})
+    shed.observe(role, model, httpx.Response(200, headers=late))
+
+    clock.now = (end or 10.0) - 0.1
+    level = shed.level(model)
+    assert level is not None
+    assert level.until == end
+    assert level.started == 0.0
+
+
+async def test_slow_down_keeps_refused() -> None:
+    kong = Kong()
+    settings, gateway, _ = build(kong)
+    await rerank(gateway, kong, aux_reply(429))
+    await rerank(gateway, kong, lambda: httpx.Response(429, json=SLOW_DOWN))
+    kong.answer = status(500)
+
+    assert await ask(gateway, settings) == [D2, DR]
+
+
+async def test_luna_slow_down_keeps_degrade() -> None:
+    kong = Kong(answer=status(500), degrade=lambda: httpx.Response(429, json=SLOW_DOWN))
+    settings, gateway, _ = build(kong)
+    await ask(gateway, settings)
+    assert gateway.optional_aux_allowed() is False
+    kong.take()
+
+    await ask(gateway, settings)
+
+    assert kong.take() == ["answer", "answer", "degrade"]
+
+
+def test_huge_retry_after_is_capped() -> None:
+    clock = ManualClock()
+    shed = ShedLadder(clock)
+    huge = httpx.Response(429, headers={"retry-after": "1e308"}, json=SLOW_DOWN)
+    shed.observe("answer", "gpt-6.1-terra", huge)
+
+    clock.now = 3599.9
+    assert shed.allows("answer", "gpt-6.1-terra") is False
+    clock.now = 3600.0
+    assert shed.allows("answer", "gpt-6.1-terra") is True
+
+
+# Real sockets: a `MockTransport` body is already read, so it proves nothing about the read.
+Answer429 = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
+
+
+@contextlib.asynccontextmanager
+async def real_kong(
+    monkeypatch: pytest.MonkeyPatch, answer: Answer429
+) -> AsyncIterator[tuple[Settings, LLMGateway, list[str]]]:
+    routes: list[str] = []
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        request_line, headers = await read_head(reader)
+        await reader.readexactly(int(headers["content-length"]))
+        routes.append(request_line.split()[1].rsplit("/", 1)[-1])
+        if routes[-1] == "answer":
+            await answer(reader, writer)
+        else:
+            await send_stream(writer, sse_lines([ANSWER]))
+
+    async with stub_server(handle) as base_url:
+        monkeypatch.setenv("KONG_LLM_BASE_URL", base_url)
+        settings = build_settings()
+        async with build_http_client() as http:
+            transport = KongTransport(settings, http, FakeLedger())
+            yield settings, LLMGateway(transport, settings, AlwaysAllowBudget()), routes
+            await drain(transport)
+
+
+HEAD_429 = b"HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n"
+
+
+def whole_429(body: dict[str, Any]) -> Answer429:
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw = json.dumps(body).encode()
+        writer.write(HEAD_429 + f"Content-Length: {len(raw)}\r\n\r\n".encode() + raw)
+        with contextlib.suppress(ConnectionError):  # the client may stop reading at its cap
+            await writer.drain()
+
+    return answer
+
+
+def drip_429(started: asyncio.Event) -> Answer429:
+    """A `slow_down` body, one byte each 0.1 s: no single read is slow, the whole takes over 3 s."""
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw = json.dumps(SLOW_DOWN).encode()
+        writer.write(HEAD_429 + f"Content-Length: {len(raw)}\r\n\r\n".encode())
+        for byte in raw:
+            if reader.at_eof():
+                return
+            writer.write(bytes([byte]))
+            started.set()
+            await asyncio.sleep(0.1)
+
+    return answer
+
+
+async def test_slow_down_over_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with real_kong(monkeypatch, whole_429(SLOW_DOWN)) as (settings, gateway, routes):
+        await ask(gateway, settings)
+        assert routes == ["answer", "degrade"]
+        routes.clear()
+
+        await ask(gateway, settings)
+
+        assert routes == ["degrade"]
+
+
+async def test_too_big_429_body_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    big = {**SLOW_DOWN, "pad": "x" * 100_000}
+    async with real_kong(monkeypatch, whole_429(big)) as (settings, gateway, routes):
+        await ask(gateway, settings)
+        routes.clear()
+
+        await ask(gateway, settings)
+
+        assert routes == ["answer", "degrade"]
+
+
+async def test_dripped_429_body_is_cut_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with real_kong(monkeypatch, drip_429(asyncio.Event())) as (settings, gateway, routes):
+        async with asyncio.timeout(2.5):
+            events = await ask(gateway, settings)
+
+        assert events[0] == D1
+        assert events[-1] == {"type": "done", "stop_reason": "stop"}
+        assert routes == ["answer", "degrade"]
+        assert gateway._shed.level(settings.answer_model) is None
+
+
+async def test_cancel_during_429_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = asyncio.Event()
+    async with real_kong(monkeypatch, drip_429(started)) as (settings, gateway, routes):
+        turn = asyncio.create_task(ask(gateway, settings))
+        async with asyncio.timeout(2):
+            await started.wait()
+        await asyncio.sleep(0.1)  # the client is in the read
+        turn.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+
+        assert routes == ["answer"]

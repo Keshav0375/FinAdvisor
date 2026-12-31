@@ -8,6 +8,7 @@ import contextlib
 import pytest
 
 from src.config import Settings
+from src.llm_gateway.breaker import Breaker
 from src.llm_gateway.gateway import LLMGateway
 from tests.llm_gateway.support import (
     HEAD,
@@ -176,3 +177,16 @@ async def test_one_probe_at_a_time() -> None:
     await probe
 
     assert kong.take() == ["answer", "degrade"]
+
+
+def test_late_failure_does_not_extend_open_time() -> None:
+    clock = ManualClock()
+    breaker = Breaker(1, 30, clock)
+    first, late = breaker.start(), breaker.start()
+    assert first == late == "call"
+    breaker.finish("call", False)  # opens at 0
+    clock.now = 20.0
+    breaker.finish("call", False)  # sent before it opened
+
+    clock.now = 30.0
+    assert breaker.start() == "probe"

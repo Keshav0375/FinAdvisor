@@ -14,6 +14,8 @@ from src.llm_gateway.types import Role
 
 # Arch 12.15; no config key names them.
 TEST_AFTER_S = 10.0
+# A nonsense header must not keep a model off for every tenant; a real longer limit just 429s again.
+MAX_LEVEL_S = 3600.0
 _LOW_PARTS = 5  # "low": under a fifth of the token limit is left
 _DURATION = re.compile(r"(?:\d+(?:\.\d+)?(?:ms|d|h|m|s))+")  # `120ms`, `1s`, `6m0s`
 _PART = re.compile(r"(\d+(?:\.\d+)?)(ms|d|h|m|s)")
@@ -22,6 +24,7 @@ _UNIT_S = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
 
 @dataclass
 class _Level:
+    limited: bool  # a 429 started it
     refused: bool  # a real 429: no degrade call either
     until: float | None  # None: ends after a healthy reply
     started: float
@@ -69,16 +72,15 @@ class ShedLadder:
         if refused or slow_down or low:
             if (
                 level is not None
-                and level.refused
-                and not refused
                 and (level.until is not None or now - level.started < TEST_AFTER_S)
+                and ((level.limited and not limited) or (level.refused and not refused))
             ):
-                return  # a late reply of an earlier call must not weaken a refusal
+                return  # a late reply of an earlier call must not shorten or weaken a 429's level
             wait = _number(response.headers.get("retry-after")) if limited else None
             if wait is None:
                 wait = _seconds(usage.ratelimit_reset_tokens)
-            until = None if wait is None else now + wait
-            self._levels[model] = _Level(refused, until, now, now)
+            until = None if wait is None else now + min(wait, MAX_LEVEL_S)
+            self._levels[model] = _Level(limited, refused, until, now, now)
         elif (
             response.is_success
             and level is not None
