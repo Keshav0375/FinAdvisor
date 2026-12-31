@@ -152,7 +152,11 @@ def _counts(usage: object, role: Role) -> tuple[int, int, int, int] | None:
     if type(tokens_out) is not int or tokens_out < 0:
         return None
     details = usage_event(usage, httpx.Headers())
-    return tokens_in, details.tokens_cached_in, details.cache_write_tokens, tokens_out
+    cached, written = details.tokens_cached_in, details.cache_write_tokens
+    # A part of the input: more would write a row no tenant total can hold.
+    if not (0 <= cached <= tokens_in and 0 <= written <= tokens_in):
+        return None
+    return tokens_in, cached, written, tokens_out
 
 
 class KongTransport:

@@ -458,6 +458,16 @@ NO_USAGE: dict[str, tuple[str, bytes, int | None, int]] = {
     "aux_body_limit": ("aux", b"{}", 1000, 1000),
     "reply_is_a_list": ("embeddings", b"[1]", None, 0),
     "reply_not_json": ("embeddings", b"nope", None, 0),
+    **{
+        f"{key}_{name}": (
+            "aux",
+            usage_of(prompt_tokens=100, completion_tokens=20, prompt_tokens_details={key: count}),
+            None,
+            1200,
+        )
+        for key in ("cached_tokens", "cache_write_tokens")
+        for name, count in (("over_prompt", 101), ("huge", 10**15), ("negative", -1))
+    },
 }
 
 
@@ -494,6 +504,21 @@ async def test_post_json_without_usage_is_estimated(logs: Logs, case: str) -> No
         row(body["model"], n, tokens_out, cost, tenant_id=None, turn_id=None, estimated=True)
     ]
     assert len(events_of(logs, "ledger_usage_missing")) == 1
+
+
+@pytest.mark.parametrize(
+    ("key", "rate"), [("cached_tokens", "0.01"), ("cache_write_tokens", "0.125")]
+)
+async def test_detail_equal_to_prompt_tokens_is_priced(logs: Logs, key: str, rate: str) -> None:
+    usage = {"prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": {key: 100}}
+    ledger = FakeLedger()
+    async with client(json_reply({"usage": usage})) as http:
+        transport = KongTransport(build_settings(), http, ledger)
+        await transport.post_json("aux", AUX_BODY, 5, request_id="req-1")
+        await drain(transport)
+
+    cost = cost_of(100, rate, 20, "0.50")
+    assert ledger.rows == [row(LUNA, 100, 20, cost, tenant_id=None, turn_id=None)]
 
 
 def read_timeout(request: httpx.Request) -> httpx.Response:
