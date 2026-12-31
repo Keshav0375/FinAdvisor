@@ -90,6 +90,9 @@ async def test_append_new_columns(database: str) -> None:
 def test_backfill_as_owner(new_database: Callable[[], str]) -> None:
     """A non-superuser migrate must fill `month`, though FORCE RLS gives it no update policy."""
     database = new_database()
+    # A session not in UTC, so the backfill must convert: 01:30 UTC on 1 December is November here.
+    zone = f"ALTER DATABASE \"{database}\" SET timezone = 'America/New_York'"
+    _run_async(_execute(database, zone))
     _alembic(database, "upgrade", "0006")
     _run_async(
         _execute(

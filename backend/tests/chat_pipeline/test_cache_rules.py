@@ -75,6 +75,8 @@ async def test_no_cache_write(monkeypatch: pytest.MonkeyPatch) -> None:
             assert "get" not in calls
         if name in ("degraded rerank", "answer_model_unavailable"):
             assert len(of(events, "delta")) == 2, name
+        if name == "answer_model_unavailable":
+            assert deps.store.saved[0].model == "gpt-6-luna"  # type: ignore[attr-defined]
 
 
 async def test_lookup_parallel_with_embed() -> None:

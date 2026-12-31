@@ -228,6 +228,32 @@ def test_edge_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(key)
 
 
+def test_embed_dim_capped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EMBED_DIM", "1024")  # the column is halfvec(1024)
+    assert build().embed_dim == 1024
+    monkeypatch.setenv("EMBED_DIM", "1025")
+    with pytest.raises(ValidationError, match="EMBED_DIM"):
+        build()
+
+
+def test_gateway_limit_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = build()
+    defaults = {
+        "LLM_MAX_INFLIGHT": 100,
+        "LLM_QUEUE_WAIT_MS": 2000,
+        "BREAKER_FAILS": 5,
+        "BREAKER_WINDOW_S": 30,
+    }
+    assert {key: getattr(settings, key.lower()) for key in defaults} == defaults
+    example = _env_example()
+    assert {key: example.get(key) for key in defaults} == {k: str(v) for k, v in defaults.items()}
+    for key in defaults:
+        monkeypatch.setenv(key, "0")
+        with pytest.raises(ValidationError, match=key):
+            build()
+        monkeypatch.delenv(key)
+
+
 def test_env_example_kong_url() -> None:
     assert _env_example()["KONG_LLM_BASE_URL"] == "http://localhost:8100/llm"
 

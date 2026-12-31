@@ -58,6 +58,8 @@ ADDED_INTEGRATION = {
     "integration/test_rerank_stub_kong.py": 1,
     # The chat route and turn over Postgres and Valkey (E2-T11).
     "integration/test_chat.py": 20,
+    # Degrade and shed over real HTTP to a stub Kong (E2-T12).
+    "integration/test_degrade_stub_kong.py": 1,
     # Conversation and feedback routes (E2-T17).
     "integration/test_conversations.py": 8,
     # Request limits per user and tenant (E2-T14).
