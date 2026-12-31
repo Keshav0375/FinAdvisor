@@ -284,6 +284,37 @@ def test_huge_retry_after_is_capped() -> None:
     assert shed.allows("answer", "gpt-6.1-terra") is True
 
 
+def slow_down(retry_after: str) -> httpx.Response:
+    return httpx.Response(429, headers={"retry-after": retry_after}, json=SLOW_DOWN)
+
+
+def test_late_reply_after_10s_keeps_a_429_end_time() -> None:
+    clock = ManualClock()
+    shed = ShedLadder(clock)
+    shed.observe("answer", "gpt-6.1-terra", slow_down("60"))
+    clock.now = 30.0
+    late = tokens(1000, **{"x-ratelimit-reset-tokens": "120ms"})
+    shed.observe("answer", "gpt-6.1-terra", httpx.Response(200, headers=late))
+
+    clock.now = 59.9
+    assert shed.allows("answer", "gpt-6.1-terra") is False
+    clock.now = 60.0
+    assert shed.allows("answer", "gpt-6.1-terra") is True
+
+
+def test_newer_429_moves_the_end_later() -> None:
+    clock = ManualClock()
+    shed = ShedLadder(clock)
+    shed.observe("answer", "gpt-6.1-terra", slow_down("5"))
+    clock.now = 4.0
+    shed.observe("answer", "gpt-6.1-terra", slow_down("60"))
+
+    clock.now = 63.9
+    assert shed.allows("answer", "gpt-6.1-terra") is False
+    clock.now = 64.0
+    assert shed.allows("answer", "gpt-6.1-terra") is True
+
+
 # Real sockets: a `MockTransport` body is already read, so it proves nothing about the read.
 Answer429 = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
