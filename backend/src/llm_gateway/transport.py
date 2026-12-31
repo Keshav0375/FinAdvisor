@@ -35,7 +35,11 @@ log = structlog.get_logger()
 
 def build_http_client() -> httpx.AsyncClient:
     # A proxy taken from the environment would read the key and the prompts.
-    return httpx.AsyncClient(trust_env=False)
+    return httpx.AsyncClient(
+        trust_env=False,
+        # The gateway's answer slot is the guard; 100 streams must not starve the rerank.
+        limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
+    )
 
 
 def _ids(
@@ -172,6 +176,8 @@ class KongTransport:
         self._open: dict[str, dict[object, Decimal | None]] = {}
         # A frozen database holds these writes, never the whole pool.
         self._slots = asyncio.Semaphore(settings.db_pool_size)
+        # Sees each reply that Kong did not make itself; the gateway's shed ladder sets it.
+        self.on_response: Callable[[Role, str, httpx.Response], None] | None = None
 
     async def drain(self, turn_id: UUID | None = None, *, limit_s: float) -> None:
         """Wait for the pending writes of one turn, or for all. It cancels none of them."""
@@ -215,6 +221,10 @@ class KongTransport:
         if response.is_success:
             tap.attach(response)
         try:
+            if response.status_code == 429:
+                with contextlib.suppress(httpx.RequestError):
+                    await response.aread()  # the error code; unreadable is "code unknown"
+            self._observe(role, body, response)
             yield response
         finally:
             write = None
@@ -243,6 +253,7 @@ class KongTransport:
         headers = _trace_headers(role, ids, prompt_version)
         turn = _turn_key(ids["turn_id"])
         response = await self._send(role, body, headers, turn, stream=False, timeout_s=timeout_s)
+        self._observe(role, body, response)
         response.raise_for_status()
         usage = None
         try:
@@ -253,6 +264,10 @@ class KongTransport:
         finally:  # a 2xx was paid for, also when its body cannot be read
             write = self._record(response.request, role, body, usage, ids)
             await asyncio.wait({write}, timeout=LEDGER_WAIT_S)
+
+    def _observe(self, role: Role, body: dict[str, Any], response: httpx.Response) -> None:
+        if self.on_response is not None and not _kong_made(response):
+            self.on_response(role, str(body.get("model")), response)
 
     def _record(
         self,
@@ -380,11 +395,16 @@ class KongTransport:
         return response
 
 
+def _kong_made(response: httpx.Response) -> bool:
+    """Kong answered without proxying."""
+    return "x-kong-response-latency" in response.headers
+
+
 def _unbilled(response: httpx.Response) -> bool:
     """A reply that proves the provider billed nothing. Every other outcome may be billed."""
     status = response.status_code
     if status < 500:
         return not response.is_success
-    if "x-kong-response-latency" in response.headers:  # Kong answered without proxying
+    if _kong_made(response):
         return True
     return status in (502, 503, 504) and response.headers.get("server", "").startswith("awselb/")
