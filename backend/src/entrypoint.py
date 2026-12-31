@@ -32,7 +32,7 @@ API_HOST = "0.0.0.0"  # nosec B104
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.entrypoint")
     commands = parser.add_subparsers(dest="command", required=True, metavar="{api,jobs}")
-    commands.add_parser("api", help="serve the HTTP API (one uvicorn process)")
+    commands.add_parser("api", help="serve the HTTP API (API_WORKERS uvicorn processes)")
     jobs = commands.add_parser("jobs", help="run a one-off job")
     job_names = jobs.add_subparsers(dest="job", required=True, metavar="{migrate}")
     job_names.add_parser("migrate", help="apply database migrations up to head")
@@ -67,7 +67,13 @@ def config_errors(exc: ValidationError) -> list[dict[str, str]]:
 
 
 def run_api(settings: Settings) -> int:
-    uvicorn.run("src.main:app", host=API_HOST, port=settings.port, workers=1)
+    uvicorn.run(
+        "src.main:app",
+        host=API_HOST,
+        port=settings.port,
+        workers=settings.api_workers,
+        timeout_keep_alive=305,  # above the ALB idle timeout of 300 s
+    )
     return EXIT_OK
 
 

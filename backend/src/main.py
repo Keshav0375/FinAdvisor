@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import time
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
 
 import structlog
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from src.api.edge import EdgeMiddleware
 from src.api.envelope import error_response
 from src.auth.principal import build_auth
 from src.cache.valkey import build_valkey
@@ -32,7 +31,7 @@ from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.meter import Ledger
 from src.llm_gateway.transport import KongTransport, build_http_client
-from src.observability.logging import RequestContextMiddleware, configure_logging
+from src.observability.logging import configure_logging
 from src.observability.tracing import init_tracing
 from src.pii import create_redactor
 from src.retrieval.embeddings import EmbedClient, InMemoryEmbeddingCache
@@ -158,8 +157,7 @@ def create_app() -> FastAPI:
         telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
     )
 
-    app.add_middleware(RequestContextMiddleware)
-    app.middleware("http")(request_logging_middleware)
+    app.add_middleware(EdgeMiddleware)
 
     app.add_exception_handler(FinAdvisorError, finadvisor_exception_handler)
     for auth_error in _AUTH_ERRORS:
@@ -212,41 +210,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
         status_code=500,
         content={"error": "InternalServerError", "detail": "An unexpected error occurred."},
     )
-
-
-async def request_logging_middleware(
-    request: Request,
-    call_next: Callable[[Request], Coroutine[Any, Any, Response]],
-) -> Response:
-    start = time.perf_counter()
-
-    try:
-        response: Response = await call_next(request)
-    except Exception:
-        duration_ms = (time.perf_counter() - start) * 1000
-        log.error(
-            "unhandled_error",
-            method=request.method,
-            path=request.url.path,
-            duration_ms=round(duration_ms, 1),
-            exc_info=True,
-            **getattr(request.state, "log_ids", {}),
-        )
-        return JSONResponse(
-            status_code=500,
-            content={"error": "InternalServerError", "detail": "An unexpected error occurred."},
-        )
-
-    duration_ms = (time.perf_counter() - start) * 1000
-    log.info(
-        "http_request",
-        method=request.method,
-        path=request.url.path,
-        status=response.status_code,
-        duration_ms=round(duration_ms, 1),
-        **getattr(request.state, "log_ids", {}),
-    )
-    return response
 
 
 app = create_app()

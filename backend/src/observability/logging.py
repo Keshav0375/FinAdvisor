@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-import uuid
-
 import structlog
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.requests import Request
-from starlette.responses import Response
 
 
 def configure_logging(*, json_output: bool = True) -> None:
@@ -27,22 +22,13 @@ def configure_logging(*, json_output: bool = True) -> None:
         processors=processors,
         wrapper_class=structlog.make_filtering_bound_logger(0),
         context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(),
-        cache_logger_on_first_use=True,
+        # One write per line, so the lines of two worker processes stay whole. No cached logger:
+        # it would keep the stream it was made with.
+        logger_factory=structlog.WriteLoggerFactory(),
+        cache_logger_on_first_use=False,
     )
 
 
 def bind_request_context(*, request_id: str) -> None:
     structlog.contextvars.clear_contextvars()
     structlog.contextvars.bind_contextvars(request_id=request_id)
-
-
-class RequestContextMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        request_id = request.headers.get("X-Request-Id", str(uuid.uuid4()))
-        # No identity header is trusted; the principal dependency binds the verified caller.
-        bind_request_context(request_id=request_id)
-
-        response = await call_next(request)
-        response.headers["X-Request-Id"] = request_id
-        return response

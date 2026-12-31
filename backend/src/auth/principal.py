@@ -123,8 +123,8 @@ async def get_principal(
         if principal is None:
             raise AuthenticationError("unknown user")
         auth.cache.put(principal)
-    # Logs name the caller by tenant and hash, never a raw user id (arch 09 9.2). request.state
-    # carries them to the access log: contextvars set here do not reach the outer middleware.
+    # Logs name the caller by tenant and hash, never a raw user id (arch 09 9.2). The api edge adds
+    # `request.state.log_ids` to its request and error lines.
     request.state.log_ids = {
         "tenant_id": str(principal.tenant_id),
         "user_hash": user_hash(str(principal.user_id)),

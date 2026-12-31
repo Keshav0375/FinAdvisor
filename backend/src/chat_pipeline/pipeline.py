@@ -72,7 +72,6 @@ from src.retrieval.retriever import Retriever, SourceMeta
 
 log = structlog.get_logger()
 
-MAX_MESSAGE_BYTES = 16_384
 # For save, cache put and settle (ASSUMPTION): a hung store must not hold the turn.
 STORE_LIMIT_S = 2.0
 WRITER_DRAIN_S = 2.0
@@ -288,7 +287,7 @@ async def answer(
 
     Raises ApiError before any event: the caller can still answer with an HTTP status.
     """
-    if len(request.message.encode()) > MAX_MESSAGE_BYTES:
+    if len(request.message.encode()) > deps.settings.request_max_bytes:
         raise ApiError(413, "INPUT_TOO_LONG", "The message is too long.")
     turn_id = uuid.uuid5(_TURN_NS, f"{principal.tenant_id}:{principal.user_id}:{idempotency_key}")
     # No await between the two, the question first: history is ordered by these ids (D7).
