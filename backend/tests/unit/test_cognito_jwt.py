@@ -34,6 +34,7 @@ from tests.helpers.cognito import FakeJwks, claims, make_key, sign
 
 TENANT = uuid.uuid4()
 SUB = "user-sub-1"
+REQUEST_ID = "99999999-9999-4999-8999-999999999999"  # the edge keeps only a UUID
 KEY = make_key("kid-1")
 OTHER = make_key("kid-2")
 
@@ -422,11 +423,11 @@ async def _call(auth: Auth | None, headers: dict[str, str]) -> httpx.Response:
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        return await client.get("/stub", headers={"X-Request-Id": "req-9", **headers})
+        return await client.get("/stub", headers={"X-Request-Id": REQUEST_ID, **headers})
 
 
 def _envelope(code: str, message: str, retryable: bool) -> dict[str, Any]:
-    error = {"code": code, "message": message, "request_id": "req-9", "retryable": retryable}
+    error = {"code": code, "message": message, "request_id": REQUEST_ID, "retryable": retryable}
     return {"error": error}
 
 

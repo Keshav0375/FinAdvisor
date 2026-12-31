@@ -208,6 +208,25 @@ def test_rate_limit_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(key)
 
 
+def test_edge_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = build()
+    defaults = {
+        "RATE_LIMIT_FUSE_CHAT_PER_MIN": 600,
+        "RATE_LIMIT_FUSE_RESUME_PER_MIN": 600,
+        "RATE_LIMIT_FUSE_OTHER_PER_MIN": 1200,
+        "REQUEST_MAX_BYTES": 16384,
+        "API_WORKERS": 1,
+    }
+    assert {key: getattr(settings, key.lower()) for key in defaults} == defaults
+    example = _env_example()
+    assert {key: example.get(key) for key in defaults} == {k: str(v) for k, v in defaults.items()}
+    for key in defaults:
+        monkeypatch.setenv(key, "0")
+        with pytest.raises(ValidationError, match=key):
+            build()
+        monkeypatch.delenv(key)
+
+
 def test_env_example_kong_url() -> None:
     assert _env_example()["KONG_LLM_BASE_URL"] == "http://localhost:8100/llm"
 

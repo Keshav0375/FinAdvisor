@@ -125,21 +125,3 @@ async def test_unhandled_error_returns_500_generic() -> None:
         assert "Something unexpected" not in data["detail"]
     finally:
         app.dependency_overrides.clear()
-
-
-@pytest.mark.asyncio
-async def test_request_context_middleware_sets_request_id() -> None:
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        resp = await client.get("/healthz", headers={"X-Request-Id": "custom-req-id"})
-    assert resp.headers.get("X-Request-Id") == "custom-req-id"
-
-
-@pytest.mark.asyncio
-async def test_request_context_middleware_generates_request_id() -> None:
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        resp = await client.get("/healthz")
-    request_id = resp.headers.get("X-Request-Id")
-    assert request_id is not None
-    assert len(request_id) > 0

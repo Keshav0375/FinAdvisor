@@ -22,6 +22,7 @@ from tests.helpers.cognito import sign as sign_token
 from tests.spikes import IN_CHECKOUT
 
 FILES = ("directory.json", "directory.pub", "directory.sig")
+REQUEST_ID = "99999999-9999-4999-8999-999999999999"  # the edge keeps only a UUID
 
 
 def _copy(folder: Path) -> Path:
@@ -100,14 +101,14 @@ async def test_cached_principal_of_another_cell_gets_421(monkeypatch: pytest.Mon
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         headers = {"Authorization": f"Bearer {sign_token(key, claims(tenant, 'sub'))}"}
-        response = await client.get("/stub", headers={"X-Request-Id": "req-9", **headers})
+        response = await client.get("/stub", headers={"X-Request-Id": REQUEST_ID, **headers})
     assert response.status_code == 421
     assert "WWW-Authenticate" not in response.headers
     assert response.json() == {
         "error": {
             "code": "WRONG_CELL",
             "message": "This request was sent to the wrong cell.",
-            "request_id": "req-9",
+            "request_id": REQUEST_ID,
             "retryable": False,
         }
     }
