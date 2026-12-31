@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import json
 import socket
@@ -28,6 +29,7 @@ from valkey.asyncio import Valkey
 
 from src.auth.principal import Principal, get_principal
 from src.cache import answer_cache
+from src.cache.valkey import build_valkey
 from src.config import Settings
 from src.llm_gateway.gateway import PROMPT_VERSION
 from src.llm_gateway.types import ErrorEvent, RefusalEvent
@@ -44,7 +46,7 @@ from tests.chat_pipeline.support import (
     cited,
     hanging_gateway,
 )
-from tests.conftest import TEST_VALKEY_URL
+from tests.conftest import TEST_VALKEY_URL, VALKEY_TEST_TIMEOUT_S
 from tests.helpers.http_replay import replay  # noqa: F401
 from tests.integration.rls_support import World, password
 from tests.integration.test_v3_schema import _insert, _row, _years
@@ -252,6 +254,10 @@ def set_env(world: World, monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
     }
     for name, value in values.items():
         monkeypatch.setenv(name, value)
+    # The same limits for the app's two clients; the keyword of a call still wins (XREAD, 15 s).
+    monkeypatch.setattr("src.cache.valkey._CONNECT_TIMEOUT_S", VALKEY_TEST_TIMEOUT_S)
+    patient = functools.partial(build_valkey, socket_timeout_s=VALKEY_TEST_TIMEOUT_S)
+    monkeypatch.setattr("src.main.build_valkey", patient)
 
 
 def build_app(

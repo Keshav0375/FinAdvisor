@@ -11,7 +11,7 @@ import pytest
 from pydantic import SecretStr
 
 from src.config import Settings
-from tests.conftest import TEST_VALKEY_URL, require_service
+from tests.conftest import TEST_VALKEY_URL, VALKEY_TEST_TIMEOUT_S, require_service
 from tests.helpers.kafka_control import KafkaControlError, kafka_off, kafka_state
 from tests.integration.rls_support import World, seed_world
 from tests.integration.test_v3_schema import conn, database
@@ -82,7 +82,7 @@ async def world(conn: asyncpg.Connection, database: str) -> AsyncIterator[World]
 
 
 @pytest.fixture
-async def valkey() -> AsyncIterator[Valkey]:
+async def valkey(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Valkey]:
     """A client of the real Valkey. The cache swallows errors, so a dead one must fail here."""
     require_service("Valkey", bool(TEST_VALKEY_URL), "VALKEY_URL is not set")
     from valkey.exceptions import ValkeyError
@@ -92,7 +92,8 @@ async def valkey() -> AsyncIterator[Valkey]:
     settings = Settings(_env_file=None).model_copy(  # type: ignore[call-arg]
         update={"valkey_url": SecretStr(TEST_VALKEY_URL)}
     )
-    client = build_valkey(settings, socket_timeout_s=1.0)
+    monkeypatch.setattr("src.cache.valkey._CONNECT_TIMEOUT_S", VALKEY_TEST_TIMEOUT_S)
+    client = build_valkey(settings, socket_timeout_s=VALKEY_TEST_TIMEOUT_S)
     try:
         try:
             await client.ping()
