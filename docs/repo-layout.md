@@ -11,6 +11,7 @@ in E1 and later epics.
 | `backend/src/errors.py` | `FinAdvisorError` base and `AuthorizationError`, mapped to HTTP in `main.py`; `ApiError`, the refusal of a request before its stream starts. |
 | `backend/src/api/chat.py`, `api/envelope.py` | `POST /v1/chat` and `GET /v1/chat/{turn_id}/events`, the server-sent answer stream and its resume, and the error envelope both use (E2-T11). |
 | `backend/src/api/rate_limit.py` | Request limits per user and tenant on `POST /v1/chat`, counted in Valkey (E2-T14). |
+| `backend/src/api/me.py`, `api/conversations.py`, `backend/src/conversations.py` | `GET /v1/me`; the user's conversations and messages, soft delete and feedback on an answer (routers, then models and SQL) (E2-T17). |
 | `backend/src/api/edge.py` | The api edge, one plain ASGI middleware: forged headers stripped, request id, body limit, request fuse, access log (E2-T16). |
 | `backend/src/chat_pipeline/` | The answer workflow of a turn, its SSE events and framing, the turn's SQL and the Valkey resume stream (E2-T11). |
 | `backend/src/textmatch.py` | Finds a model's quote in a passage after normalization (E2-T11). |

@@ -36,6 +36,8 @@ _USER = text(
     "FROM users u JOIN tenants t ON t.id = u.tenant_id "
     "WHERE u.tenant_id = :tenant_id AND u.idp_sub = :idp_sub"
 )
+# The id is tested too: the policy shows an admin every user of the tenant.
+_DISPLAY_NAME = text("SELECT display_name FROM users WHERE tenant_id = :t AND id = :u")
 
 
 @dataclass(frozen=True)
@@ -159,3 +161,9 @@ async def get_principal_session(
     async with request.app.state.db() as session:
         scope_session(session, principal)
         yield session
+
+
+async def display_name(session: AsyncSession, principal: Principal) -> str | None:
+    params = {"t": principal.tenant_id, "u": principal.user_id}
+    name: str | None = (await session.execute(_DISPLAY_NAME, params)).scalar_one_or_none()
+    return name

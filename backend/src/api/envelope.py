@@ -2,8 +2,27 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import structlog
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    request_id: str | None
+    retryable: bool
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorBody
+
+
+def error_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
+    """The `responses=` of a route: the envelope on each of these statuses."""
+    return {status: {"model": ErrorEnvelope} for status in statuses}
 
 
 def error_response(
