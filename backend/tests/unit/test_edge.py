@@ -146,6 +146,9 @@ async def test_fuse(monkeypatch: pytest.MonkeyPatch) -> None:
 
         clock[0] += 60
         assert (await chat()).status_code == 200
+        # The method is part of the group: both count as "other", whose share is 1.
+        assert (await client.get("/v1/chat")).status_code != 429
+        assert (await client.post(events)).status_code == 429
         await finish(app.state.chat)
 
 
@@ -268,6 +271,33 @@ async def test_disconnect_while_body_is_read() -> None:
     scope: Scope = {"type": "http", "method": "POST", "path": "/v1/chat", "headers": [], "app": app}
     await EdgeMiddleware(stub)(scope, receive, send)
     assert (called, sent) == ([], [])
+
+
+@pytest.mark.parametrize(("headers", "reads"), [([], 5), ([(b"content-length", b"16385")], 0)])
+async def test_endless_body(headers: list[tuple[bytes, bytes]], reads: int) -> None:
+    from src.api.edge import EdgeMiddleware
+
+    called: list[str] = []
+    read: list[int] = []
+    sent: list[Message] = []
+
+    async def stub(scope: Scope, receive: Receive, send: Send) -> None:
+        called.append("app")
+
+    async def receive() -> Message:
+        read.append(1)
+        if len(read) > 8:  # a broken stop must fail, not hang
+            raise AssertionError("the body read did not stop")
+        return {"type": "http.request", "body": b"a" * 4096, "more_body": True}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    app = SimpleNamespace(state=SimpleNamespace(settings=build_settings()))
+    scope: Scope = {"type": "http", "method": "POST", "path": "/v1/chat", "app": app}
+    scope["headers"] = headers
+    await EdgeMiddleware(stub)(scope, receive, send)
+    assert (len(read), sent[0]["status"], called) == (reads, 413, [])
 
 
 async def test_failure_after_response_start() -> None:
