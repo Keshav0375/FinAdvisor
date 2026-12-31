@@ -33,7 +33,7 @@ from tests.conftest import TEST_DATABASE_URL, TEST_ENV, require_service
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = BACKEND_DIR / "db" / "schema.sql"
 CLI_TIMEOUT_S = 120
-HEAD = "0008"
+HEAD = "0009"
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("postgres_available", "pg_tools")]
 
@@ -333,3 +333,35 @@ def test_answer_cache_dropped_and_roundtrip(new_database: Callable[[], str]) -> 
     _alembic(database, "upgrade", "head")
     assert _scalars_sync(database, gone) == [True]
     assert _scalars_sync(database, "SELECT version_num FROM alembic_version") == [HEAD]
+
+
+def test_conversation_routes_roundtrip_with_rows(new_database: Callable[[], str]) -> None:
+    """0009 goes up and down on a database with rows and keeps them."""
+    database = new_database()
+    _alembic(database, "upgrade", "0008")
+    dump = _dump(database)
+    tenant, user, conversation, message = (uuid.UUID(int=n) for n in range(1, 5))
+    for statement in (
+        f"INSERT INTO tenants (id, slug, kind) VALUES ('{tenant}', 't', 'firm')",
+        "INSERT INTO users (tenant_id, id, idp_sub, role, tier, jurisdictions) "
+        f"VALUES ('{tenant}', '{user}', 's', 'advisor', 2, '{{US}}')",
+        "INSERT INTO conversations (tenant_id, id, user_id) "
+        f"VALUES ('{tenant}', '{conversation}', '{user}')",
+        "INSERT INTO messages (tenant_id, id, conversation_id, turn_id, role, content, status) "
+        f"VALUES ('{tenant}', '{message}', '{conversation}', '{uuid.UUID(int=5)}', "
+        "'assistant', 'a', 'complete')",
+        "INSERT INTO feedback (tenant_id, id, message_id, user_id, score) "
+        f"VALUES ('{tenant}', '{uuid.UUID(int=6)}', '{message}', '{user}', 1)",
+    ):
+        _run_async(_execute(database, statement))
+    counted = [f"SELECT count(*) FROM {t}" for t in ("messages", "conversations", "feedback")]
+
+    _alembic(database, "upgrade", "head")
+    assert [_scalars_sync(database, q) for q in counted] == [[1]] * 3
+    new = "SELECT created_at IS NOT NULL AND steps IS NULL FROM messages"
+    assert _scalars_sync(database, new) == [True]
+    assert _scalars_sync(database, "SELECT deleted_at IS NULL FROM conversations") == [True]
+
+    _alembic(database, "downgrade", "0008")
+    assert _dump(database) == dump
+    assert [_scalars_sync(database, q) for q in counted] == [[1]] * 3

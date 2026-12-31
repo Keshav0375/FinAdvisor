@@ -46,15 +46,16 @@ _EXISTING = text(
     """SELECT request_hash, data FROM turn_events
     WHERE tenant_id = :t AND turn_id = :turn AND seq = 0"""
 )
-_HAS_CONVERSATION = text("SELECT 1 FROM conversations WHERE tenant_id = :t AND id = :c")
+_HAS_CONVERSATION = text(
+    "SELECT 1 FROM conversations WHERE tenant_id = :t AND id = :c AND deleted_at IS NULL"
+)
 _NEW_CONVERSATION = text("INSERT INTO conversations (tenant_id, id, user_id) VALUES (:t, :c, :u)")
 _TENANTS = text(
     """SELECT id, acl_version, corpus_epoch, active_embed_gen, llm_egress_ack,
         current_date AS today
     FROM tenants WHERE id = ANY(:ids)"""
 )
-# The last 4 answered turns. Ids sort by time (messages has no time column until E2-T17).
-# shortcut: no index on messages.conversation_id or turn_id, add one when a tenant's rows are many
+# The last 4 answered turns. Ids sort by time; both rows of a turn share `created_at`.
 _HISTORY = text(
     """WITH t AS (
         SELECT turn_id FROM messages WHERE tenant_id = :t AND conversation_id = :c
@@ -65,9 +66,11 @@ _HISTORY = text(
 )
 _MESSAGE = text(
     """INSERT INTO messages (tenant_id, id, conversation_id, turn_id, role, content, status,
-        model, prompt_version, citations, retrieval_chunk_ids, retrieval_degraded, refusal_code)
+        model, prompt_version, citations, retrieval_chunk_ids, retrieval_degraded, refusal_code,
+        steps)
     VALUES (:t, :id, :c, :turn, :role, :content, :status, :model, :prompt_version,
-        CAST(:citations AS jsonb), CAST(:chunks AS uuid[]), :degraded, :refusal_code)"""
+        CAST(:citations AS jsonb), CAST(:chunks AS uuid[]), :degraded, :refusal_code,
+        CAST(:steps AS jsonb))"""
 )
 _PATCH_SEQ0 = text(
     """UPDATE turn_events SET data = data || CAST(:patch AS jsonb)
@@ -78,10 +81,14 @@ _OUTBOX = text(
         (tenant_id, id, aggregate_id, aggregate_seq, event_type, schema_version, payload)
     VALUES (:t, :id, :turn, 1, 'turn.completed', 1, CAST(:payload AS jsonb))"""
 )
+# A turn of a deleted conversation is not seen: neither a repeated key nor a resume replays it.
 _STATUS = text(
-    """SELECT data ->> 'status' FROM turn_events
-    WHERE tenant_id = :t AND turn_id = :turn AND seq = 0"""
+    """SELECT e.data ->> 'status' FROM turn_events e
+    JOIN conversations c
+        ON c.tenant_id = e.tenant_id AND c.id = CAST(e.data ->> 'conversation_id' AS uuid)
+    WHERE e.tenant_id = :t AND e.turn_id = :turn AND e.seq = 0 AND c.deleted_at IS NULL"""
 )
+_TOUCH = text("UPDATE conversations SET updated_at = now() WHERE tenant_id = :t AND id = :c")
 _SAVED = text(
     """SELECT m.content, m.citations, e.data -> 'events' AS entries
     FROM turn_events e
@@ -127,6 +134,15 @@ class Packed(NamedTuple):
     content: str
     citations: list[dict[str, Any]]
     entries: list[dict[str, Any]]
+
+    @property
+    def steps(self) -> list[dict[str, Any]]:
+        """`messages.steps` (ADR-081): the finished `status` payloads, already without sources."""
+        return [
+            entry["payload"]
+            for entry in self.entries
+            if entry["event"] == "status" and entry["payload"]["state"] != "start"
+        ]
 
 
 def _storable(value: Any) -> Any:
@@ -331,6 +347,7 @@ class TurnStore:
                         "chunks": None,
                         "degraded": False,
                         "refusal_code": None,
+                        "steps": None,
                     },
                 )
                 await session.execute(
@@ -347,8 +364,10 @@ class TurnStore:
                         "chunks": list(turn.chunk_ids),
                         "degraded": turn.degraded,
                         "refusal_code": turn.refusal_code,
+                        "steps": json.dumps(packed.steps),
                     },
                 )
+                await session.execute(_TOUCH, {"t": principal.tenant_id, "c": turn.conversation_id})
                 if done:
                     payload = {
                         "turn_id": str(turn.turn_id),
@@ -369,7 +388,7 @@ class TurnStore:
             await session.execute(_PATCH_SEQ0, {**ids, "patch": json.dumps(patch)})
 
     async def seq0_status(self, principal: Principal, turn_id: uuid.UUID) -> str | None:
-        """None: the principal sees no such turn."""
+        """None: the principal sees no such turn, or its conversation is deleted."""
         ids = {"t": principal.tenant_id, "turn": turn_id}
         row = await self._limited(self._row(principal, _STATUS, ids))
         return None if row is None else row[0]

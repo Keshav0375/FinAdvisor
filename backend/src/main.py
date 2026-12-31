@@ -165,10 +165,14 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     from src.api.chat import router as chat_router
+    from src.api.conversations import router as conversations_router
+    from src.api.me import router as me_router
     from src.api.probes import router as probes_router
 
     app.include_router(probes_router)
     app.include_router(chat_router)
+    app.include_router(me_router)
+    app.include_router(conversations_router)
 
     return app
 

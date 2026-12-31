@@ -48,6 +48,7 @@ COLUMNS: dict[str, dict[str, str]] = {
         "role": "text",
         "tier": "smallint",
         "jurisdictions": "text[]",
+        "display_name": "text",
     },
     "documents": {
         "tenant_id": "uuid",
@@ -109,6 +110,7 @@ COLUMNS: dict[str, dict[str, str]] = {
         "title": "text",
         "created_at": TS,
         "updated_at": TS,
+        "deleted_at": TS,
     },
     "messages": {
         "tenant_id": "uuid",
@@ -125,6 +127,8 @@ COLUMNS: dict[str, dict[str, str]] = {
         "retrieval_degraded": "boolean",
         "usage": "jsonb",
         "refusal_code": "text",
+        "created_at": TS,
+        "steps": "jsonb",
     },
     "turn_events": {
         "tenant_id": "uuid",
@@ -266,7 +270,7 @@ UNIQUE_KEYS = {
     "llm_ledger": {"PK (id)"},
     "langfuse_usage": {"PK (month)"},
     "eval_scores": {"PK (tenant_id, id)"},
-    "feedback": {"PK (tenant_id, id)"},
+    "feedback": {"PK (tenant_id, id)", "(tenant_id, user_id, message_id)"},
 }
 
 
@@ -320,6 +324,9 @@ NULLABLE = {
     "llm_ledger.tenant_id",
     "llm_ledger.turn_id",
     "feedback.comment",
+    "conversations.deleted_at",
+    "messages.steps",
+    "users.display_name",
 }
 # Every other column has no default.
 DEFAULTS = {
@@ -332,6 +339,7 @@ DEFAULTS = {
     "conversations.created_at": "now()",
     "conversations.updated_at": "now()",
     "messages.retrieval_degraded": "false",
+    "messages.created_at": "now()",
     "ingest_jobs.attempts": "0",
     "outbox.created_at": "now()",
     "erasure_ledger.requested_at": "now()",

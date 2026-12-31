@@ -236,6 +236,30 @@ def test_pack_drops_nul() -> None:
     assert rebuild(*packed)[2].data == events[2].data
 
 
+def test_packed_steps() -> None:
+    """`messages.steps`: the finished status payloads, without sources."""
+    sources = [{"title": "Custody rules", "section_path": "1"}]
+    payloads = [
+        {"stage": "searching", "state": "start"},
+        {"stage": "searching", "state": "done", "facts": {"passages": 2}},
+        {"stage": "reranking", "state": "failed", "duration_ms": 3},
+        {"stage": "deciding", "state": "done", "facts": {"answer": True, "sources": sources}},
+        {"stage": "writing", "state": "skipped"},
+    ]
+    events = [SseEvent(n, "status", payload) for n, payload in enumerate(payloads, 1)]
+    events += [
+        SseEvent(6, "delta", {"sentence": 0, "text": "Alpha."}),
+        SseEvent(7, "done", {"finish_reason": "stop"}),
+    ]
+
+    assert pack(events).steps == [
+        payloads[1],
+        payloads[2],
+        {"stage": "deciding", "state": "done", "facts": {"answer": True}},
+        payloads[4],
+    ]
+
+
 def test_last_event_id() -> None:
     for value in (None, "", "$", "-1", "1234567890"):
         assert parse_last_event_id(value) == 0, value
