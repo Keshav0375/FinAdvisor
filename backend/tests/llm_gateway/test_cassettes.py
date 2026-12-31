@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from tests.helpers.http_replay import (
@@ -91,7 +92,7 @@ async def test_all_replay_offline(name: str) -> None:
         handle = session.use(name)
         async with build_http_client() as http:
             transport = KongTransport(settings, http, ledger)
-            gateway = LLMGateway(transport, settings)
+            gateway = LLMGateway(transport, settings, AlwaysAllowBudget())
             events = await collect(gateway, make_request(settings, role))
             await drain(transport)
     finally:

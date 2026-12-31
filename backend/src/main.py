@@ -10,12 +10,16 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
+from src.api.envelope import error_response
 from src.auth.principal import build_auth
 from src.cache.valkey import build_valkey
 from src.cells import load_directory
+from src.chat_pipeline.pipeline import ChatDeps
+from src.chat_pipeline.store import TurnStore
+from src.chat_pipeline.turn_stream import STREAM_SOCKET_TIMEOUT_S
 from src.config import Settings
 from src.db.rls import UnsafeRoleError, assert_role_safe
-from src.db.session import build_engine
+from src.db.session import build_engine, dispose_engine
 from src.errors import (
     AuthenticationError,
     AuthorizationError,
@@ -24,9 +28,16 @@ from src.errors import (
     FinAdvisorError,
     WrongCellError,
 )
+from src.llm_gateway.budget import AlwaysAllowBudget
+from src.llm_gateway.gateway import LLMGateway
+from src.llm_gateway.meter import Ledger
+from src.llm_gateway.transport import KongTransport, build_http_client
 from src.observability.logging import RequestContextMiddleware, configure_logging
 from src.observability.tracing import init_tracing
 from src.pii import create_redactor
+from src.retrieval.embeddings import EmbedClient, InMemoryEmbeddingCache
+from src.retrieval.rerank import LunaRerankClient
+from src.retrieval.retriever import Retriever
 
 log = structlog.get_logger()
 
@@ -39,6 +50,10 @@ _AUTH_ERRORS: dict[type[FinAdvisorError], tuple[int, str, str, bool]] = {
     AuthUnavailableError: (503, "UNAVAILABLE", "Authentication is temporarily unavailable.", True),
     WrongCellError: (421, "WRONG_CELL", "This request was sent to the wrong cell.", False),
 }
+# Shutdown: how long past the turn deadline running turns may save and settle, and how long the
+# turns cancelled after that get for the same. Both fit `stop_grace_period` in docker-compose.yml.
+SHUTDOWN_GRACE_S = 4.0
+SHUTDOWN_CANCEL_S = 9.0
 
 
 @asynccontextmanager
@@ -74,11 +89,46 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.tracer = init_tracing(settings)
 
-    log.info("app_startup_complete")
-    yield
+    app.state.valkey_stream = build_valkey(settings, socket_timeout_s=STREAM_SOCKET_TIMEOUT_S)
+    turns: set[asyncio.Task[None]] = set()
+    async with build_http_client() as http:
+        transport = KongTransport(settings, http, Ledger(app.state.db))
+        budget = AlwaysAllowBudget()
+        app.state.chat = ChatDeps(
+            settings=settings,
+            db=app.state.db,
+            store=TurnStore(app.state.db, settings),
+            redactor=app.state.redactor,
+            budget=budget,
+            gateway=LLMGateway(transport, settings, budget),
+            embedder=EmbedClient(settings, transport, InMemoryEmbeddingCache()),
+            make_retriever=lambda session, embedder: Retriever(session, embedder, settings),
+            reranker=LunaRerankClient(transport, settings),
+            valkey=app.state.valkey,
+            valkey_stream=app.state.valkey_stream,
+            turns=turns,
+        )
+        log.warning("verification_off", effect="only the presence of a citation is checked")
+        log.info("app_startup_complete")
+        yield
+        # Let running turns save and settle while their clients are open. A turn past the wait is
+        # cancelled, which makes it end, save and settle; neither wait outlasts its own limit.
+        if turns:
+            _, pending = await asyncio.wait(
+                set(turns), timeout=settings.turn_deadline_s + SHUTDOWN_GRACE_S
+            )
+            if pending:
+                for task in pending:
+                    task.cancel()
+                # `gather` keeps the CancelledError of those tasks out of the lifespan.
+                await asyncio.wait(
+                    {asyncio.gather(*pending, return_exceptions=True)}, timeout=SHUTDOWN_CANCEL_S
+                )
 
     if app.state.tracer is not None:
         app.state.tracer.shutdown()
+    await dispose_engine(app.state.db)
+    await app.state.valkey_stream.aclose()
     await app.state.valkey.aclose()
     log.info("app_shutdown")
 
@@ -101,7 +151,12 @@ async def _check_db_role(app: FastAPI, settings: Settings) -> None:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="FinAdvisor API", lifespan=lifespan)
+    app = FastAPI(
+        title="FinAdvisor API",
+        lifespan=lifespan,
+        # FastAPI's own telemetry can log exception text, which may hold a question.
+        telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
+    )
 
     app.add_middleware(RequestContextMiddleware)
     app.middleware("http")(request_logging_middleware)
@@ -111,9 +166,11 @@ def create_app() -> FastAPI:
         app.add_exception_handler(auth_error, auth_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
+    from src.api.chat import router as chat_router
     from src.api.probes import router as probes_router
 
     app.include_router(probes_router)
+    app.include_router(chat_router)
 
     return app
 
@@ -121,14 +178,8 @@ def create_app() -> FastAPI:
 async def auth_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     status, code, message, retryable = _AUTH_ERRORS[type(exc)]  # type: ignore[index]
     log.warning("auth_rejected", reason=str(exc), status=status, path=request.url.path)
-    error = {
-        "code": code,
-        "message": message,
-        "request_id": structlog.contextvars.get_contextvars().get("request_id"),
-        "retryable": retryable,
-    }
     headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
-    return JSONResponse(status_code=status, content={"error": error}, headers=headers)
+    return error_response(status, code, message, retryable, headers)
 
 
 async def finadvisor_exception_handler(request: Request, exc: Exception) -> JSONResponse:

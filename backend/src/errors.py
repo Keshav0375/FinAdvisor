@@ -21,3 +21,14 @@ class WrongCellError(FinAdvisorError):
 
 class DirectoryInvalid(FinAdvisorError):  # noqa: N818 (the name the ticket gives)
     """The cell directory does not verify or lacks the running cell; startup stops."""
+
+
+class ApiError(FinAdvisorError):
+    """A refusal before the stream starts: a stable code and a fixed message (arch 06 6.1)."""
+
+    def __init__(self, status: int, code: str, message: str, retryable: bool = False) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.retryable = retryable

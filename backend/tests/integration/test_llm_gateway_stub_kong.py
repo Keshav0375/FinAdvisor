@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from tests.llm_gateway.support import (
@@ -39,7 +40,9 @@ async def test_answer_stream(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("KONG_LLM_BASE_URL", base_url)
         settings = build_settings()
         async with build_http_client() as http:
-            gateway = LLMGateway(KongTransport(settings, http, FakeLedger()), settings)
+            gateway = LLMGateway(
+                KongTransport(settings, http, FakeLedger()), settings, AlwaysAllowBudget()
+            )
             events = await collect(gateway, make_request(settings))
 
     assert [event["type"] for event in events] == ["delta", "citation", "usage", "done"]

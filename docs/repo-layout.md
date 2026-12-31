@@ -8,11 +8,14 @@ in E1 and later epics.
 | `backend/src/main.py`, `api/probes.py` | The FastAPI app and the `/healthz` and `/readyz` probes (E0-T2). |
 | `backend/src/config.py` | The one typed `Settings` class; every knob and its env var (E0-T3). |
 | `backend/src/entrypoint.py` | `api` and `jobs migrate` entrypoints used by the image and compose (E0-T5). |
-| `backend/src/errors.py` | `FinAdvisorError` base and `AuthorizationError`, mapped to HTTP in `main.py`. |
+| `backend/src/errors.py` | `FinAdvisorError` base and `AuthorizationError`, mapped to HTTP in `main.py`; `ApiError`, the refusal of a request before its stream starts. |
+| `backend/src/api/chat.py`, `api/envelope.py` | `POST /v1/chat` and `GET /v1/chat/{turn_id}/events`, the server-sent answer stream and its resume, and the error envelope both use (E2-T11). |
+| `backend/src/chat_pipeline/` | The answer workflow of a turn, its SSE events and framing, the turn's SQL and the Valkey resume stream (E2-T11). |
+| `backend/src/textmatch.py` | Finds a model's quote in a passage after normalization (E2-T11). |
 | `backend/src/db/` | Async engine builder and the migration guard (E0-T5). |
 | `backend/src/observability/` | structlog setup and the Langfuse SDK 5.x tracing wrapper (E0-T8). |
 | `backend/src/model_lifecycle.py` | Retired-model check run in CI (E0-T4). |
-| `backend/src/llm_gateway/` | Model-call types, the adapter through Kong, the answer parser and the static policy prompt (E2-T6); the price table, the cost meter and the `llm_ledger` appends (E2-T7). |
+| `backend/src/llm_gateway/` | Model-call types, the adapter through Kong, the answer parser and the static policy prompt (E2-T6); the price table, the cost meter and the `llm_ledger` appends (E2-T7); the per-turn budget protocol with its always-allow placeholder in `budget.py` (E2-T11). |
 | `backend/src/pii/` | Redactor interface and regex fallback, used by the tracing masker. `redactor.py` and `PII_MODE` (the DLP mode) are pruned later. |
 | `backend/migrations/`, `backend/db/schema.sql`, `backend/alembic.ini` | Baseline v2 schema (revision `0001`) and the v3 tables (`0002`, E1-T2); `schema.sql` is the baseline only. |
 | `backend/tests/` | Tests of the above, the helpers in `tests/helpers/` (HTTP replay, race harness, Kafka stop, OTLP sink) and the Docker image check. |
@@ -26,6 +29,7 @@ in E1 and later epics.
 | `tests/kong/` | Tests of the Kong render and image settings, `check_kong.sh` (the routes against a stub OpenAI) and `check_langfuse_tracer.sh` (the langfuse-tracer plugin against a stub Langfuse). |
 | `Makefile`, `pyproject.toml`, `poetry.lock` | Test entry points and the root tooling environment. |
 | `docs/` | CI, testing and this page. |
+| `docs/contracts/` | Generated contracts the frontend builds on: `sse-events.json`, the events of the answer stream (E2-T11). |
 
 Removed in E0-T16: the agent, retrieval, auth and ingest code, the Vite frontend, the Terraform
 (GCP) stack, `tools/stub-chat-api`, the synthetic corpus and eval data, and the v2 tests and

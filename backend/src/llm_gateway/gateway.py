@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,8 @@ import httpx
 import structlog
 
 from src.config import Settings
+from src.llm_gateway.budget import Budget
+from src.llm_gateway.meter import cost_usd
 from src.llm_gateway.openai_adapter import build_body, read_chunk, usage_event
 from src.llm_gateway.parser import AnswerParser, iter_sse_data
 from src.llm_gateway.transport import KongTransport
@@ -45,11 +48,12 @@ def load_static_policy() -> str:
 
 
 class LLMGateway:
-    def __init__(self, transport: KongTransport, settings: Settings) -> None:
+    def __init__(self, transport: KongTransport, settings: Settings, budget: Budget) -> None:
         self._transport = transport
         self._settings = settings
+        self._budget = budget
 
-    async def stream(self, request: GatewayRequest) -> AsyncIterator[GatewayEvent]:
+    async def stream(self, request: GatewayRequest) -> AsyncGenerator[GatewayEvent, None]:
         """The events of one call.
 
         Raises ValueError before any HTTP when `model` is not the configured model of `role`.
@@ -79,17 +83,38 @@ class LLMGateway:
                     delay = _retry_delay(response)
                     reason = response.status_code
             except httpx.RequestError as exc:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise asyncio.CancelledError from None  # a failing close replaced the cancel
                 if emitted:  # an error while closing must never replay an answer
                     return
                 if reason is None:  # a failing close must not undo what the status decided
                     # The class name only: the text of a transport error can hold the key.
                     delay, reason = RETRY_BACKOFF_S, type(exc).__name__
-            if delay is None or not retries:
-                log.warning("llm_call_failed", role=request.role, reason=reason)
-                yield ErrorEvent(code="UNAVAILABLE")
-                return
-            retries -= 1
-            await asyncio.sleep(delay)
+            if delay is not None and retries and await self._top_up(request, body):
+                retries -= 1
+                await asyncio.sleep(delay)
+                continue
+            log.warning("llm_call_failed", role=request.role, reason=reason)
+            yield ErrorEvent(code="UNAVAILABLE")
+            return
+
+    async def _top_up(self, request: GatewayRequest, body: dict[str, Any]) -> bool:
+        """Reserve the worst case of one more call; no reservation, no retry."""
+        try:
+            # The bytes httpx sends.
+            encoded = json.dumps(
+                body, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode()
+            # shortcut: bytes / 3 as in transport.py, not a true bound; check in E9-T1.
+            tokens = (len(encoded) + 2) // 3
+            amount = cost_usd(
+                "openai", request.model, tokens, 0, tokens, request.max_completion_tokens
+            )
+            return await self._budget.top_up(request.tenant_id, request.turn_id, amount)
+        except Exception as exc:
+            log.warning("budget_top_up_failed", error=type(exc).__name__)
+            return False
 
 
 def _retry_delay(response: httpx.Response) -> float | None:

@@ -104,10 +104,10 @@ async def test_sends_first_15_once(monkeypatch: pytest.MonkeyPatch) -> None:
         assert [sent(r) for r in stub.requests] == [first]
     assert_fallback(result, passages)  # the 500
 
-    monkeypatch.setenv("RERANK_CANDIDATES", "3")
+    monkeypatch.setenv("RERANK_CANDIDATES", "6")
     stub = Stub()
     await run(stub, passages)
-    assert [sent(r) for r in stub.requests] == [first[:3]]
+    assert [sent(r) for r in stub.requests] == [first[:6]]
 
 
 async def test_request_body() -> None:
@@ -425,4 +425,4 @@ async def test_gate_accepts_both_result_kinds() -> None:
     assert gate(scored_result.passages, config).reason == "OK"
     assert gate(weak.passages, config).reason == "LOW_CONFIDENCE"
     decision = gate(fallback.passages, config)
-    assert (decision.answer, decision.reason) == (True, "DEGRADED")
+    assert (decision.answer, decision.reason) == (False, "retrieval_only")

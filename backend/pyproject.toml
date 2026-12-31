@@ -6,7 +6,7 @@ packages = [{include = "src"}]
 
 [tool.poetry.dependencies]
 python = ">=3.12,<3.14"
-fastapi = ">=0.115.0"
+fastapi = "0.168.1"
 uvicorn = {version = ">=0.30.0", extras = ["standard"]}
 sqlalchemy = {version = ">=2.0.0", extras = ["asyncio"]}
 asyncpg = ">=0.29.0"
@@ -14,7 +14,6 @@ alembic = "1.20.1"
 pydantic-settings = ">=2.0.0"
 langfuse = "5.1.0"
 structlog = ">=24.0.0"
-sse-starlette = ">=2.0.0"
 python-jose = {version = ">=3.3.0", extras = ["cryptography"]}
 google-cloud-dlp = ">=3.0.0"
 pgvector = ">=0.3.0"
@@ -65,7 +64,6 @@ module = [
     "langfuse.*",
     "google.cloud.*",
     "jose.*",
-    "sse_starlette.*",
     "pgvector.*",
     "boto3.*",
     "botocore.*",

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from src.config import Settings
 
@@ -18,3 +23,10 @@ def build_engine(settings: Settings) -> async_sessionmaker[AsyncSession]:
         },
     )
     return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+async def dispose_engine(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Close the engine's connection pool; a test's stand-in session maker has none."""
+    bind = getattr(sessions, "kw", {}).get("bind")
+    if isinstance(bind, AsyncEngine):
+        await bind.dispose()

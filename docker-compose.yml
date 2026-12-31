@@ -31,6 +31,7 @@ x-backend-env: &backend-env
   RERANK_CANDIDATES:
   GATE_SCORE_MIN:
   GATE_GAP_MIN:
+  SIMILARITY_FLOOR:
   MODEL_RETIRE_WARN_DAYS:
   EMBED_MODEL:
   EMBED_DIM:
@@ -55,6 +56,8 @@ x-backend-env: &backend-env
   RETRIEVAL_CANDIDATE_LIMIT:
   PII_MODE:
   ANSWER_CACHE_TTL_S:
+  SSE_PING_S:
+  TURN_DEADLINE_S:
   COGNITO_USER_POOL_ID:
   COGNITO_APP_CLIENT_ID:
   COGNITO_REGION:
@@ -180,6 +183,8 @@ services:
     build: ./backend
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    # Shutdown lets running chat turns finish: TURN_DEADLINE_S plus 13 s.
+    stop_grace_period: 75s
     environment:
       <<: *backend-env
       # The api is bound by RLS; it refuses to start as an owner or superuser.
