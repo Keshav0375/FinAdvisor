@@ -23,7 +23,6 @@ from structlog.testing import capture_logs
 
 from src.llm_gateway import meter
 from src.llm_gateway import transport as transport_module
-from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from tests.helpers.http_replay import replay  # noqa: F401  (fixture)
@@ -34,6 +33,7 @@ from tests.llm_gateway.support import (
     S0,
     USAGE_EVENT,
     A,
+    AlwaysAllowBudget,
     B,
     FakeLedger,
     build_settings,
@@ -107,8 +107,8 @@ def row(
 
 
 def bound(sent: httpx.Request) -> int:
-    """The ticket's token bound of a request: body bytes / 3, rounded up."""
-    return (len(sent.content) + 2) // 3
+    """The token bound of a request: a token is at least one byte of the body."""
+    return len(sent.content)
 
 
 def cost_of(tokens_in: int, rate_in: str, tokens_out: int = 0, rate_out: str = "0") -> Decimal:
@@ -579,3 +579,331 @@ async def test_usage_on_a_chunk_with_choices_is_estimated(logs: Logs) -> None:
     await drain(gateway._transport)
 
     assert [r["estimated"] for r in ledger.rows] == [True]
+
+
+# ---------------------------------------------------------------------------
+# What may have been billed with no row (E2-T13): the call entries of a turn
+# ---------------------------------------------------------------------------
+
+
+def turn_id_of(n: int) -> UUID:
+    return UUID(int=1000 + n)
+
+
+async def send(
+    transport: KongTransport, role: str, body: dict[str, Any], turn: UUID, how: str = "post_json"
+) -> None:
+    """One call of `turn`; an error of the call itself is the caller's business, not the test's."""
+    with contextlib.suppress(httpx.HTTPError):
+        if how == "post_json":
+            await transport.post_json(role, body, 5, turn_id=turn)  # type: ignore[arg-type]
+        else:
+            async with transport.stream(role, body, turn_id=turn) as response:  # type: ignore[arg-type]
+                if response.is_success:
+                    await response.aread()
+
+
+def fails(exc: type[httpx.TransportError]) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exc("no reply", request=request)
+
+    return handler
+
+
+def answers(code: int, **headers: str) -> Callable[[httpx.Request], httpx.Response]:
+    names = {name.replace("_", "-"): value for name, value in headers.items()}
+    return lambda _: httpx.Response(code, headers=names)
+
+
+KONG_ITSELF = {"x_kong_response_latency": "1"}
+ALB = {"server": "awselb/2.0"}
+
+
+async def test_unbilled_outcomes_leave_nothing(logs: Logs) -> None:
+    outcomes = [
+        fails(httpx.ConnectError),
+        fails(httpx.ConnectTimeout),
+        fails(httpx.PoolTimeout),
+        answers(302),
+        answers(401),
+        answers(404),
+        answers(413),
+        answers(429),
+        answers(500, **KONG_ITSELF),
+        answers(503, **KONG_ITSELF),
+        answers(502, **ALB),
+        answers(503, **ALB),
+        answers(504, **ALB),
+    ]
+    big = {"model": LUNA, "input": "x" * 1_100_000}  # the local 413: nothing is sent
+    cases = [(handler, AUX_BODY) for handler in outcomes] + [(fails(httpx.ReadTimeout), big)]
+    ledger = FakeLedger()
+
+    for number, (handler, body) in enumerate(cases):
+        for how in ("post_json", "stream"):
+            turn = turn_id_of(number * 2 + (how == "stream"))
+            async with client(handler) as http:
+                transport = KongTransport(build_settings(), http, ledger)
+                await send(transport, "aux", body, turn, how)
+                await drain(transport)
+                assert transport.missing_usd(turn) == Decimal(0), (number, how)
+
+    assert ledger.rows == []
+
+
+def luna_bound(sent: httpx.Request, out: int = 1200) -> Decimal:
+    """Every body byte a token at the cache-write price, plus the whole output."""
+    return cost_of(len(sent.content), "0.125", out, "0.50")
+
+
+async def test_billable_outcomes_stay_missing(logs: Logs) -> None:
+    settings = build_settings()
+    assert settings.answer_max_completion_tokens == 1200
+    outcomes = [
+        fails(httpx.ReadTimeout),
+        fails(httpx.WriteTimeout),
+        fails(httpx.ReadError),
+        fails(httpx.RemoteProtocolError),
+        answers(500),
+        answers(500, **ALB),  # the ALB answers 0 only for 502, 503 and 504
+        answers(502, via="kong/3.9.5"),  # proxied: the provider may have billed
+    ]
+    # (body, its bound from the sent request)
+    bodies: list[tuple[dict[str, Any], Callable[[httpx.Request], Decimal]]] = [
+        (AUX_BODY, luna_bound),
+        (
+            {**AUX_BODY, "model": TERRA},
+            lambda sent: cost_of(len(sent.content), "1.25", 1200, "5.00"),
+        ),
+        ({**AUX_BODY, "max_completion_tokens": 100}, lambda sent: luna_bound(sent, 100)),
+        # No model: priced with the dearest row; a null limit: the answer's.
+        (
+            {"messages": [], "max_completion_tokens": None},
+            lambda sent: cost_of(len(sent.content), "2.50", 1200, "10.00"),
+        ),
+    ]
+    cases = [(handler, *bodies[0]) for handler in outcomes]
+    cases += [(fails(httpx.ReadTimeout), *item) for item in bodies[1:]]
+
+    for number, (handler, body, expected) in enumerate(cases):
+        for how in ("post_json", "stream"):
+            turn = turn_id_of(number * 2 + (how == "stream"))
+            sent: list[httpx.Request] = []
+
+            def keep(
+                request: httpx.Request,
+                handler: Callable[[httpx.Request], httpx.Response] = handler,
+                sent: list[httpx.Request] = sent,
+            ) -> httpx.Response:
+                sent.append(request)
+                return handler(request)
+
+            ledger = FakeLedger()
+            async with client(keep) as http:
+                # `turn_id` is the argument; nothing is bound in contextvars.
+                transport = KongTransport(settings, http, ledger)
+                await send(transport, "aux", body, turn, how)
+                await drain(transport)
+                assert transport.missing_usd(turn) == expected(sent[0]), (number, how)
+            assert ledger.rows == []
+
+    # Two unanswered calls of one turn add up, and a later answered one takes neither away.
+    turn = turn_id_of(500)
+    replies = [fails(httpx.ReadTimeout), fails(httpx.ReadTimeout), json_reply({"usage": {}})]
+    sent = []
+
+    def script(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return replies[len(sent) - 1](request)
+
+    longer = {**AUX_BODY, "messages": [{"role": "user", "content": "Rank these again."}]}
+    async with client(script) as http:
+        transport = KongTransport(settings, http, FakeLedger())
+        await send(transport, "aux", AUX_BODY, turn)
+        await send(transport, "aux", longer, turn)
+        both = luna_bound(sent[0]) + luna_bound(sent[1])
+        assert transport.missing_usd(turn) == both
+        await send(transport, "aux", AUX_BODY, turn)
+        await drain(transport)
+        assert transport.missing_usd(turn) == both
+
+
+@pytest.mark.parametrize(
+    ("how", "where"),
+    [("post_json", "headers"), ("stream", "headers"), ("post_json", "body")],
+)
+async def test_cancel_points_stay_missing(logs: Logs, how: str, where: str) -> None:
+    reached = asyncio.Event()
+    sent: list[httpx.Request] = []
+
+    async def hang() -> AsyncIterator[bytes]:
+        reached.set()
+        await asyncio.Event().wait()
+        yield b""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if where == "body":
+            return httpx.Response(200, content=hang())
+        reached.set()
+        await asyncio.Event().wait()
+        raise AssertionError("never")
+
+    turn = turn_id_of(1)
+    async with client(handler) as http:
+        transport = KongTransport(build_settings(), http, FakeLedger())
+        async with asyncio.timeout(3):
+            task = asyncio.create_task(send(transport, "aux", AUX_BODY, turn, how))
+            await reached.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await drain(transport)
+        assert transport.missing_usd(turn) == luna_bound(sent[0])
+
+
+async def test_open_stream_is_missing(logs: Logs) -> None:
+    turn = turn_id_of(1)
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return ok()
+
+    async with client(handler) as http:
+        transport = KongTransport(build_settings(), http, FakeLedger())
+        async with transport.stream("aux", AUX_BODY, turn_id=turn) as response:
+            assert transport.missing_usd(turn) == luna_bound(sent[0])
+            await response.aread()
+        await drain(transport)
+        assert transport.missing_usd(turn) == Decimal(0)
+
+
+async def test_committed_row_closes_entry(logs: Logs) -> None:
+    settings = build_settings()
+    good = {"usage": {"prompt_tokens": 1000, "completion_tokens": 10}}
+    turn, other = turn_id_of(1), turn_id_of(2)
+    timeout = fails(httpx.ReadTimeout)
+    replies: list[Callable[[httpx.Request], httpx.Response]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return replies.pop(0)(request)
+
+    async with client(handler) as http:
+        # A committed row: nothing is missing.
+        transport = KongTransport(settings, http, FakeLedger())
+        replies[:] = [json_reply(good)]
+        await send(transport, "aux", AUX_BODY, turn)
+        await drain(transport)
+        assert transport.missing_usd(turn) == Decimal(0)
+
+        # A failed append: the whole rest, also beside an unanswered call with a known bound.
+        transport = KongTransport(settings, http, FakeLedger(error=RuntimeError("down")))
+        replies[:] = [json_reply(good), timeout, timeout]
+        await send(transport, "aux", AUX_BODY, turn)
+        await drain(transport)
+        assert transport.missing_usd(turn) is None
+        await send(transport, "aux", AUX_BODY, turn)
+        assert transport.missing_usd(turn) is None
+
+        # `forget` drops one turn only.
+        await send(transport, "aux", AUX_BODY, other)
+        kept = transport.missing_usd(other)
+        assert kept is not None and kept > 0
+        transport.forget(turn)
+        assert transport.missing_usd(turn) == Decimal(0)
+        assert transport.missing_usd(other) == kept
+
+        # A write that fails after `forget` does not file the turn again.
+        gate = asyncio.Event()
+        transport = KongTransport(settings, http, FakeLedger(error=RuntimeError("down"), gate=gate))
+        replies[:] = [json_reply(good)]
+        await send(transport, "aux", AUX_BODY, turn)
+        transport.forget(turn)
+        gate.set()
+        await drain(transport)
+        assert transport.missing_usd(turn) == Decimal(0)
+
+
+@pytest.mark.parametrize("field", ["tenant_id", "turn_id", "month"])
+async def test_bad_id_writes_row_with_null(logs: Logs, field: str) -> None:
+    bound = {"tenant_id": str(TENANT), "turn_id": str(TURN), "budget_month": "2026-11-01"}
+    bound["budget_month" if field == "month" else field] = "bad-value"
+    reply_body = {"usage": {"prompt_tokens": 1000}}
+    ledger = FakeLedger()
+
+    async with client(json_reply(reply_body)) as http:
+        transport = KongTransport(build_settings(), http, ledger)
+        with structlog.contextvars.bound_contextvars(**bound):
+            assert await transport.post_json("embeddings", EMBED_BODY, 5) == reply_body
+        await drain(transport)
+
+    good = {"tenant_id": TENANT, "turn_id": TURN, "month": date(2026, 11, 1)}
+    [written] = ledger.rows
+    assert {name: written[name] for name in good} == {**good, field: None}
+    [line_] = events_of(logs, "ledger_bad_id")
+    assert (line_["log_level"], line_["field"]) == ("error", field)
+    assert "bad-value" not in str(line_)
+
+
+async def test_ledger_writes_are_capped(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(transport_module, "LEDGER_WRITE_LIMIT_S", 0.5)
+    settings = build_settings()
+
+    class Counting(FakeLedger):
+        inside = peak = 0
+
+        async def append(self, **row: Any) -> None:
+            self.inside += 1
+            self.peak = max(self.peak, self.inside)
+            try:
+                await super().append(**row)
+            finally:
+                self.inside -= 1
+
+    ledger = Counting(gate=asyncio.Event())  # never set
+    turn = turn_id_of(1)
+    async with client(json_reply({"usage": {"prompt_tokens": 1000}})) as http:
+        transport = KongTransport(settings, http, ledger)
+        async with asyncio.timeout(5):
+            await asyncio.gather(
+                *(
+                    send(transport, "embeddings", EMBED_BODY, turn)
+                    for _ in range(settings.db_pool_size + 3)
+                )
+            )
+            # Past one limit, short of two: the wait for a slot is inside the limit.
+            await transport.drain(limit_s=0.75)
+        assert ledger.peak == settings.db_pool_size
+        assert len(transport._writes) == 0
+        assert transport.missing_usd(turn) is None
+
+
+async def test_drain_waits_then_leaves_pending(logs: Logs) -> None:
+    gate = asyncio.Event()
+    ledger = FakeLedger(gate=gate)
+    turn, other = turn_id_of(1), turn_id_of(2)
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        usage = {"prompt_tokens": 1000, "completion_tokens": 10}
+        return httpx.Response(200, json={"usage": usage})
+
+    async with client(handler) as http:
+        transport = KongTransport(build_settings(), http, ledger)
+        await send(transport, "aux", AUX_BODY, turn)
+        async with asyncio.timeout(3):
+            await transport.drain(turn, limit_s=0.05)
+        assert ledger.rows == []
+        assert transport.missing_usd(turn) == luna_bound(sent[0])
+
+        async with asyncio.timeout(0.5):  # another turn has nothing to wait for
+            await transport.drain(other, limit_s=5)
+        assert transport.missing_usd(other) == Decimal(0)
+
+        gate.set()
+        async with asyncio.timeout(3):
+            await transport.drain(turn, limit_s=5)
+        assert len(ledger.rows) == 1  # the drain cancelled nothing
+        assert transport.missing_usd(turn) == Decimal(0)

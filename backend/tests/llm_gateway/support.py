@@ -6,13 +6,15 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import date
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import httpx
 
 from src.config import Settings
+from src.llm_gateway.budget import Reservation
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport
 from src.llm_gateway.types import GatewayPassage, GatewayRequest
@@ -246,6 +248,21 @@ class FakeLedger:
         self.rows.append(row)
 
 
+class AlwaysAllowBudget:
+    """A budget that never refuses, for tests of code that only needs some budget."""
+
+    async def reserve(
+        self, tenant_id: UUID, turn_id: UUID, amount_usd: Decimal
+    ) -> Reservation | None:
+        return Reservation(datetime.now(UTC).date().replace(day=1))
+
+    async def top_up(self, tenant_id: UUID, turn_id: UUID, amount_usd: Decimal) -> bool:
+        return True
+
+    async def settle(self, tenant_id: UUID, turn_id: UUID) -> None:
+        return None
+
+
 async def drain(transport: KongTransport) -> None:
     """Wait for the ledger writes still running."""
     await asyncio.gather(*transport._writes)
@@ -257,9 +274,6 @@ def gateway_over(
     ledger: FakeLedger | None = None,
     budget: Budget | None = None,
 ) -> LLMGateway:
-    # Imported here: other test folders import this module and need no budget.
-    from src.llm_gateway.budget import AlwaysAllowBudget
-
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     transport = KongTransport(settings, http, ledger or FakeLedger())
     return LLMGateway(transport, settings, budget or AlwaysAllowBudget())

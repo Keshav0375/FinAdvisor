@@ -373,10 +373,18 @@ class Stuck:
 
 
 class FakeBudget:
-    def __init__(self, calls: list[str] | None = None, *, refused: bool = False) -> None:
+    def __init__(
+        self,
+        calls: list[str] | None = None,
+        *,
+        refused: bool = False,
+        refuse_top_up: bool = False,
+    ) -> None:
         self.calls = [] if calls is None else calls
         self.refused = refused
-        self.amounts: list[Decimal] = []
+        self.refuse_top_up = refuse_top_up
+        self.amounts: list[Decimal] = []  # of `reserve` only
+        self.top_ups: list[Decimal] = []
 
     async def reserve(
         self, tenant_id: UUID, turn_id: UUID, amount_usd: Decimal
@@ -387,7 +395,8 @@ class FakeBudget:
 
     async def top_up(self, tenant_id: UUID, turn_id: UUID, amount_usd: Decimal) -> bool:
         self.calls.append("top_up")
-        return True
+        self.top_ups.append(amount_usd)
+        return not self.refuse_top_up
 
     async def settle(self, tenant_id: UUID, turn_id: UUID) -> None:
         self.calls.append("settle")

@@ -7,9 +7,9 @@ from uuid import UUID
 
 import httpx
 
-from src.llm_gateway.budget import AlwaysAllowBudget
 from tests.llm_gateway.support import (
     ANSWER,
+    AlwaysAllowBudget,
     build_settings,
     collect,
     error,
@@ -56,7 +56,7 @@ async def test_retry_needs_top_up() -> None:
     assert len(sent) == 2
     assert events[-1]["type"] == "done"
     request = make_request(build_settings())
-    tokens = (len(sent[0].content) + 2) // 3
+    tokens = len(sent[0].content)
     amount = (tokens * Decimal("1.25") + 1200 * Decimal("5.00")).scaleb(-6)
     assert allowed.calls == [(request.tenant_id, request.turn_id, amount)]
 

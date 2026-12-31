@@ -62,6 +62,9 @@ ADDED_INTEGRATION = {
     "integration/test_conversations.py": 8,
     # Request limits per user and tenant (E2-T14).
     "integration/test_rate_limit.py": 4,
+    # Per-tenant budgets and the ledger export (E2-T13).
+    "integration/test_budget.py": 17,
+    "integration/test_ledger_export.py": 9,
 }
 # Marked `compose_only` (E0-T15): selected only with KAFKA_COMPOSE=1, deselected (not skipped) else.
 COMPOSE_ONLY_INTEGRATION = {"integration/test_kafka_stopped_fixture.py": 2}

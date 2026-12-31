@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -443,3 +444,20 @@ def test_cognito_keys_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.cognito_region == example["COGNITO_REGION"]
     assert example["COGNITO_JWKS_URL"] == "" and settings.cognito_jwks_url is None
     assert settings.jwks_url.endswith(f"/{settings.cognito_user_pool_id}/.well-known/jwks.json")
+
+
+def test_preflight_ledger_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.config import LedgerStoreSettings  # here, so the other tests still collect
+
+    assert build().preflight_ledger_max_usd == Decimal("20")
+    monkeypatch.setenv("PREFLIGHT_LEDGER_MAX_USD", "0")
+    with pytest.raises(ValidationError) as exc:
+        build()
+    assert "PREFLIGHT_LEDGER_MAX_USD" in str(exc.value)
+
+    # `mtd` runs on a runner with no database and no Kong key.
+    monkeypatch.delenv("PREFLIGHT_LEDGER_MAX_USD")
+    for key in ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_POOL_SIZE", "KONG_LLM_API_KEY"):
+        monkeypatch.delenv(key)
+    store = LedgerStoreSettings(_env_file=None)  # type: ignore[call-arg]
+    assert store.preflight_ledger_max_usd == Decimal("20")

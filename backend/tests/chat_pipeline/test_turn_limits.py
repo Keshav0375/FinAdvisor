@@ -197,6 +197,7 @@ def test_shutdown_bound_fits_the_grace_period() -> None:
     tail = pipeline.STAGE_CANCEL_S + 3 * pipeline.STORE_LIMIT_S + pipeline.WRITER_DRAIN_S
     assert tail <= main.SHUTDOWN_CANCEL_S
     bound = build_settings().turn_deadline_s + main.SHUTDOWN_GRACE_S + main.SHUTDOWN_CANCEL_S
+    bound += main.SHUTDOWN_DRAIN_S
     assert bound < 75  # `stop_grace_period` of the api in docker-compose.yml
 
 

@@ -6,7 +6,6 @@ from datetime import date
 from typing import Any
 
 from src.chat_pipeline import pipeline
-from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from tests.chat_pipeline.support import (
@@ -24,7 +23,13 @@ from tests.chat_pipeline.support import (
     status,
 )
 from tests.helpers.http_replay import replay  # noqa: F401  (fixture)
-from tests.llm_gateway.support import FakeLedger, build_settings, gateway_over, sse_reply
+from tests.llm_gateway.support import (
+    AlwaysAllowBudget,
+    FakeLedger,
+    build_settings,
+    gateway_over,
+    sse_reply,
+)
 
 POLICY_ROW = [*ran("checking"), ("meta",), ("refusal",), ("done",)]
 
