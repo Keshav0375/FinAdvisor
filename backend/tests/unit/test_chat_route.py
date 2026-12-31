@@ -60,6 +60,8 @@ async def test_http_errors(
     calls: list[str] = []
     store = FakeStore(calls)
     app = build_app(calls=calls, store=store)
+    # The 16,384-byte message is a 16,398-byte body: the edge passes it, the pipeline tests it.
+    app.state.settings = app.state.chat.settings.model_copy(update={"request_max_bytes": 32768})
     async with client_of(app) as client:
 
         async def post(headers: dict[str, str] = KEY, **kwargs: Any) -> httpx.Response:

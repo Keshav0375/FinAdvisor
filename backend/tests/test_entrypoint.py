@@ -42,7 +42,20 @@ def test_api_serves_on_all_interfaces_with_one_process(monkeypatch: pytest.Monke
     calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
     monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append((a, kw)))
     assert entrypoint.main(["api"]) == 0
-    assert calls == [(("src.main:app",), {"host": "0.0.0.0", "port": 8000, "workers": 1})]
+    assert calls == [
+        (
+            ("src.main:app",),
+            {"host": "0.0.0.0", "port": 8000, "workers": 1, "timeout_keep_alive": 305},
+        )
+    ]
+
+
+def test_api_keep_alive_and_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("API_WORKERS", "3")
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append(kw))
+    assert entrypoint.main(["api"]) == 0
+    assert (calls[0]["workers"], calls[0]["timeout_keep_alive"]) == (3, 305)
 
 
 def test_api_port_comes_from_port_env(monkeypatch: pytest.MonkeyPatch) -> None:

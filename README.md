@@ -139,7 +139,7 @@ give it `fa_app`.
 cd backend && poetry install --with dev
 # alembic upgrade head on the configured database
 poetry run python -m src.entrypoint jobs migrate
-# serve the API: 0.0.0.0, one uvicorn process
+# serve the API: 0.0.0.0, API_WORKERS uvicorn processes (default 1)
 DB_USER=fa_app DB_PASSWORD='<value of FA_APP_PASSWORD>' poetry run python -m src.entrypoint api
 ```
 

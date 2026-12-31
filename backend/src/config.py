@@ -203,6 +203,16 @@ class Settings(BaseSettings):
     # POST /v1/chat requests one user and one tenant may send per minute (arch 06 6.1).
     rate_limit_user_per_min: int = _env("RATE_LIMIT_USER_PER_MIN", default=6, gt=0)
     rate_limit_tenant_per_min: int = _env("RATE_LIMIT_TENANT_PER_MIN", default=120, gt=0)
+    # /v1/ requests one api task takes per minute before the token check (arch 08 8.3, ESTIMATE);
+    # each worker process takes its share.
+    rate_limit_fuse_chat_per_min: int = _env("RATE_LIMIT_FUSE_CHAT_PER_MIN", default=600, gt=0)
+    rate_limit_fuse_resume_per_min: int = _env("RATE_LIMIT_FUSE_RESUME_PER_MIN", default=600, gt=0)
+    rate_limit_fuse_other_per_min: int = _env("RATE_LIMIT_FUSE_OTHER_PER_MIN", default=1200, gt=0)
+    # Largest /v1/ body in bytes and also the question cap: raising it raises that cap, and the
+    # search's OR-word query fails (`stack depth limit exceeded`) from about 14,600 words.
+    request_max_bytes: int = _env("REQUEST_MAX_BYTES", default=16384, gt=0)
+    # uvicorn worker processes; the deploy sets the vCPU count.
+    api_workers: int = _env("API_WORKERS", default=1, gt=0)
     # Valkey (arch 04 4.13). In prod the URL holds a user and password.
     valkey_url: SecretStr = _env("VALKEY_URL", default=SecretStr("redis://localhost:6379/0"))
 
