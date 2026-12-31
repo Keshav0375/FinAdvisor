@@ -58,6 +58,8 @@ ADDED_INTEGRATION = {
     "integration/test_rerank_stub_kong.py": 1,
     # The chat route and turn over Postgres and Valkey (E2-T11).
     "integration/test_chat.py": 19,
+    # Request limits per user and tenant (E2-T14).
+    "integration/test_rate_limit.py": 4,
 }
 # Marked `compose_only` (E0-T15): selected only with KAFKA_COMPOSE=1, deselected (not skipped) else.
 COMPOSE_ONLY_INTEGRATION = {"integration/test_kafka_stopped_fixture.py": 2}

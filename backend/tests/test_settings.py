@@ -195,6 +195,19 @@ def test_model_id_defaults() -> None:
     assert settings.answer_max_completion_tokens == 1200
 
 
+def test_rate_limit_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = build()
+    assert (settings.rate_limit_user_per_min, settings.rate_limit_tenant_per_min) == (6, 120)
+    example = _env_example()
+    keys = ("RATE_LIMIT_USER_PER_MIN", "RATE_LIMIT_TENANT_PER_MIN")
+    assert [example.get(key) for key in keys] == ["6", "120"]
+    for key in keys:
+        monkeypatch.setenv(key, "0")
+        with pytest.raises(ValidationError, match=key):
+            build()
+        monkeypatch.delenv(key)
+
+
 def test_env_example_kong_url() -> None:
     assert _env_example()["KONG_LLM_BASE_URL"] == "http://localhost:8100/llm"
 
