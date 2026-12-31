@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -9,9 +13,20 @@ import pytest
 from fastapi import FastAPI
 
 from src.auth.principal import get_principal
+from src.chat_pipeline.store import TurnStore
 from src.errors import ApiError, AuthenticationError
 from src.main import create_app
-from tests.chat_pipeline.support import PRINCIPAL, FakeStore, build_deps, finish
+from tests.chat_pipeline.support import (
+    PRINCIPAL,
+    FakeSession,
+    FakeStore,
+    Stuck,
+    build_deps,
+    finish,
+    spin,
+)
+from tests.helpers.fake_clock import FakeClock
+from tests.llm_gateway.support import build_settings
 
 KEY = {"Idempotency-Key": "k1"}
 
@@ -94,6 +109,55 @@ async def test_http_errors(
     captured = capsys.readouterr()
     assert "MARKER" not in captured.out + captured.err
     assert "OSError" in captured.out  # the class name is logged
+
+
+async def test_frozen_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The store calls that are not inside the turn have their own limit."""
+    clock = FakeClock(monkeypatch)
+    stuck = Stuck()
+
+    @contextlib.asynccontextmanager
+    async def frozen() -> AsyncIterator[FakeSession]:
+        session = FakeSession()
+        session.execute = stuck  # type: ignore[attr-defined]
+        yield session
+
+    settings = build_settings()
+    store = TurnStore(frozen, settings)  # type: ignore[arg-type]
+    app = build_app(store=store)
+    events_url = f"/v1/chat/{uuid.uuid4()}/events"
+
+    async def answered(request: Any) -> httpx.Response:
+        stuck.hanging.clear()
+        task = asyncio.create_task(request)
+        await asyncio.wait_for(stuck.hanging.wait(), 5)
+        await clock.advance(settings.db_connect_timeout_s + 1)
+        await spin()
+        assert task.done()
+        response: httpx.Response = task.result()
+        return response
+
+    try:
+        async with client_of(app) as client:
+            post = client.post("/v1/chat", json={"message": "x"}, headers=KEY)  # open_turn
+            check_error(await answered(post), 503, "UNAVAILABLE", True)
+            resume = client.get(events_url)  # seq0_status
+            check_error(await answered(resume), 503, "UNAVAILABLE", True)
+
+            async def done(*args: Any) -> str:
+                return "done"
+
+            fake = FakeStore()
+            fake.seq0_status = done  # type: ignore[method-assign]
+            fake.replay = store.replay  # type: ignore[method-assign]
+            app.state.chat = build_deps(store=fake)
+            replayed = await answered(client.get(events_url))
+            assert replayed.status_code == 200
+            assert b"event: error\n" in replayed.content
+            assert b'"code":"UNAVAILABLE","retryable":true' in replayed.content.replace(b" ", b"")
+    finally:
+        stuck.release.set()
+        await spin()
 
 
 async def test_stream_headers() -> None:

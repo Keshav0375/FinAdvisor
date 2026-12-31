@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from src.llm_gateway.types import DegradedEvent, GatewayMessage, RefusalEvent
+from tests.chat_pipeline.fakes import FakeValkey
 from tests.chat_pipeline.support import (
     DONE,
     FakeGateway,
@@ -93,3 +95,30 @@ async def test_lookup_parallel_with_embed() -> None:
     assert of(events, "done") == [{"finish_reason": "stop"}]
     assert deps.db.opened >= 1  # type: ignore[attr-defined]
     assert deps.db.open == 0  # type: ignore[attr-defined]
+
+
+async def test_hit_cancels_the_retrieval() -> None:
+    stored = build_deps()
+    await run(stored)
+    valkey = FakeValkey()
+    valkey.data = dict(stored.valkey.data)  # type: ignore[attr-defined]
+    valkey.get_gate = asyncio.Event()
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def retrieve(*args: Any) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()  # never returns
+        finally:
+            cancelled.set()
+
+    bound = SimpleNamespace(retrieve=retrieve)
+    deps = build_deps(valkey=valkey, make_retriever=lambda session, embedder: bound)
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(run(deps))
+        await started.wait()  # before the hit, else there is nothing to cancel
+        valkey.get_gate.set()
+        events = await task
+
+    assert of(events, "done") == [{"finish_reason": "stop"}]
+    assert cancelled.is_set()

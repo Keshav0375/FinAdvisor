@@ -11,13 +11,13 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal, NamedTuple
 
-from sqlalchemy import text
+from sqlalchemy import Row, TextClause, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.auth.principal import Principal, scope_session
@@ -181,6 +181,32 @@ def rebuild(
     return events
 
 
+async def bounded[T](
+    call: Coroutine[Any, Any, T], tasks: set[asyncio.Task[Any]], limit_s: float
+) -> T:
+    """Await `call` for at most `limit_s`, then raise TimeoutError and leave it cancelled.
+
+    Not `asyncio.timeout`: that waits for the cancel to finish, which a frozen database can hang.
+    """
+    task = asyncio.create_task(call)
+    tasks.add(task)  # a strong reference while an abandoned call unwinds
+    task.add_done_callback(tasks.discard)
+    task.add_done_callback(read_exception)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=limit_s)
+    finally:
+        task.cancel()  # no-op when done; never awaited
+    if not done:
+        raise TimeoutError
+    return task.result()
+
+
+def read_exception(task: asyncio.Task[Any]) -> None:
+    """Mark a task's exception as read: else asyncio logs its text."""
+    if not task.cancelled():
+        task.exception()
+
+
 def _sha256(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -189,6 +215,7 @@ class TurnStore:
     def __init__(self, db: async_sessionmaker[AsyncSession], settings: Settings) -> None:
         self._db = db
         self._settings = settings
+        self._calls: set[asyncio.Task[Any]] = set()
 
     @asynccontextmanager
     async def _tx(self, principal: Principal) -> AsyncIterator[AsyncSession]:
@@ -196,6 +223,16 @@ class TurnStore:
             scope_session(session, principal)
             async with session.begin():
                 yield session
+
+    async def _limited[T](self, call: Coroutine[Any, Any, T]) -> T:
+        """For the calls that no turn deadline covers: before the stream, and on resume."""
+        return await bounded(call, self._calls, self._settings.db_connect_timeout_s)
+
+    async def _row(
+        self, principal: Principal, statement: TextClause, params: dict[str, Any]
+    ) -> Row[Any] | None:
+        async with self._tx(principal) as session:
+            return (await session.execute(statement, params)).one_or_none()
 
     async def open_turn(
         self,
@@ -214,35 +251,37 @@ class TurnStore:
         cid = conversation_id or uuid.uuid5(_CONVERSATION_NS, str(turn_id))
         turn = {"t": principal.tenant_id, "turn": turn_id}
         data = {"status": "running", "conversation_id": str(cid), "message_id": str(message_id)}
-        async with (
-            asyncio.timeout(self._settings.db_connect_timeout_s),
-            self._tx(principal) as session,
-        ):
-            inserted = await session.execute(
-                _SEQ0,
-                {
-                    **turn,
-                    "u": principal.user_id,
-                    "data": json.dumps(data),
-                    "h": request_hash,
-                    "ttl": self._settings.answer_cache_ttl_s,
-                },
-            )
-            if inserted.first() is None:
-                row = (await session.execute(_EXISTING, turn)).one()
-                if row.request_hash != request_hash:
-                    raise ApiError(
-                        409,
-                        "IDEMPOTENCY_KEY_REUSED",
-                        "This Idempotency-Key was used with another request.",
-                    )
-                return Opened(False, uuid.UUID(row.data["conversation_id"]))
-            conversation = {"t": principal.tenant_id, "c": cid}
-            if conversation_id is None:
-                await session.execute(_NEW_CONVERSATION, {**conversation, "u": principal.user_id})
-            elif (await session.execute(_HAS_CONVERSATION, conversation)).first() is None:
-                raise ApiError(404, "NOT_FOUND", "Not found.")
-        return Opened(True, cid)
+
+        async def insert() -> Opened:
+            async with self._tx(principal) as session:
+                inserted = await session.execute(
+                    _SEQ0,
+                    {
+                        **turn,
+                        "u": principal.user_id,
+                        "data": json.dumps(data),
+                        "h": request_hash,
+                        "ttl": self._settings.answer_cache_ttl_s,
+                    },
+                )
+                if inserted.first() is None:
+                    row = (await session.execute(_EXISTING, turn)).one()
+                    if row.request_hash != request_hash:
+                        raise ApiError(
+                            409,
+                            "IDEMPOTENCY_KEY_REUSED",
+                            "This Idempotency-Key was used with another request.",
+                        )
+                    return Opened(False, uuid.UUID(row.data["conversation_id"]))
+                conversation = {"t": principal.tenant_id, "c": cid}
+                if conversation_id is None:
+                    user = {**conversation, "u": principal.user_id}
+                    await session.execute(_NEW_CONVERSATION, user)
+                elif (await session.execute(_HAS_CONVERSATION, conversation)).first() is None:
+                    raise ApiError(404, "NOT_FOUND", "Not found.")
+            return Opened(True, cid)
+
+        return await self._limited(insert())
 
     async def context(self, principal: Principal, conversation_id: uuid.UUID) -> TurnContext:
         async with self._tx(principal) as session:
@@ -331,18 +370,16 @@ class TurnStore:
 
     async def seq0_status(self, principal: Principal, turn_id: uuid.UUID) -> str | None:
         """None: the principal sees no such turn."""
-        async with self._tx(principal) as session:
-            result = await session.execute(_STATUS, {"t": principal.tenant_id, "turn": turn_id})
-            status: str | None = result.scalar_one_or_none()
-        return status
+        ids = {"t": principal.tenant_id, "turn": turn_id}
+        row = await self._limited(self._row(principal, _STATUS, ids))
+        return None if row is None else row[0]
 
     async def replay(
         self, principal: Principal, turn_id: uuid.UUID, after: int
     ) -> list[SseEvent] | None:
         """The events after `after` of a saved complete or refused turn, or None."""
-        async with self._tx(principal) as session:
-            result = await session.execute(_SAVED, {"t": principal.tenant_id, "turn": turn_id})
-            row = result.one_or_none()
+        ids = {"t": principal.tenant_id, "turn": turn_id}
+        row = await self._limited(self._row(principal, _SAVED, ids))
         if row is None:
             return None
         events = rebuild(row.content, row.citations, row.entries)

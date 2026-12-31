@@ -12,14 +12,7 @@ import contextlib
 import hashlib
 import json
 import uuid
-from collections.abc import (
-    AsyncGenerator,
-    AsyncIterator,
-    Awaitable,
-    Callable,
-    Coroutine,
-    Sequence,
-)
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
@@ -47,7 +40,13 @@ from src.chat_pipeline.sse_schema import (
     Status,
     StatusFacts,
 )
-from src.chat_pipeline.store import SavedTurn, TurnContext, TurnStore
+from src.chat_pipeline.store import (
+    SavedTurn,
+    TurnContext,
+    TurnStore,
+    bounded,
+    read_exception,
+)
 from src.chat_pipeline.turn_stream import read_turn, stream_key, write_stream
 from src.config import Settings
 from src.errors import ApiError, FinAdvisorError
@@ -77,6 +76,8 @@ MAX_MESSAGE_BYTES = 16_384
 # For save, cache put and settle (ASSUMPTION): a hung store must not hold the turn.
 STORE_LIMIT_S = 2.0
 WRITER_DRAIN_S = 2.0
+# For cancelled stages to close what they hold (the model stream) before `settle`.
+STAGE_CANCEL_S = 1.0
 _TURN_NS = uuid.UUID("b1f0a6e2-4c7d-4f19-9a53-7e2d8c41b905")
 _RETRYABLE = frozenset({"UNAVAILABLE", "UPSTREAM_INTERRUPTED", "MALFORMED_OUTPUT", "BUSY"})
 # The labels the answer schema allows; they also cap the passages sent at six.
@@ -160,7 +161,7 @@ class ChatDeps:
     reranker: LunaRerankClient
     valkey: Valkey
     valkey_stream: Valkey  # its socket timeout allows the blocking reads of a resume
-    turns: set[asyncio.Task[None]]  # the running turns and their store calls
+    turns: set[asyncio.Task[None]]  # running turns, store calls and abandoned stages
     check_input: Callable[[str, date | None], Awaitable[GuardResult]] = check_input
     make_verifier: Callable[[Principal, date], VerifySentence] = lambda principal, as_of: (
         verify_sentence
@@ -232,6 +233,9 @@ class _Turn:
     def emit(self, name: str, payload: BaseModel) -> None:
         """Number the event and queue it twice. No await, so the order is fixed and a slow
         Valkey never delays the answer."""
+        # The turn is over: an abandoned stage task stops here, before its next paid call.
+        if self.events and self.events[-1].event in ("done", "error"):
+            raise _TurnError("UPSTREAM_INTERRUPTED")
         data = payload.model_dump(mode="json", exclude_unset=True)
         event = SseEvent(len(self.events) + 1, name, data)
         self.events.append(event)
@@ -347,22 +351,16 @@ async def _run(turn: _Turn) -> None:
     )
     key = stream_key(principal.tenant_id, turn.turn_id)
     writer = asyncio.create_task(write_stream(deps.valkey, key, turn.writer_queue))
-    writer.add_done_callback(_read_exception)
+    writer.add_done_callback(read_exception)
     try:
         try:
-            async with asyncio.timeout(deps.settings.turn_deadline_s) as deadline:
-                await _stages(turn)
+            await _within_deadline(turn)
         except Exception as exc:
-            task = asyncio.current_task()  # cancelling(): cleanup replaced the CancelledError
-            stopped = deadline.expired() or (task is not None and task.cancelling() > 0)
-            if stopped:
-                code = "UPSTREAM_INTERRUPTED"
-            else:
-                code = exc.code if isinstance(exc, _TurnError) else "UNAVAILABLE"
+            code = exc.code if isinstance(exc, _TurnError) else "UNAVAILABLE"
             cause = exc.__cause__ or exc
             log.warning("turn_failed", error_type=type(cause).__name__, code=code)
             turn.fail(code)
-        except asyncio.CancelledError:  # shutdown; the deadline arrives above as TimeoutError
+        except asyncio.CancelledError:  # shutdown
             turn.fail("UPSTREAM_INTERRUPTED")
             raise
     finally:
@@ -370,7 +368,8 @@ async def _run(turn: _Turn) -> None:
             await _save_and_cache(turn)
         finally:
             try:  # always, once, also with no reservation
-                await _bounded(deps.budget.settle(principal.tenant_id, turn.turn_id), deps.turns)
+                settle = deps.budget.settle(principal.tenant_id, turn.turn_id)
+                await bounded(settle, deps.turns, STORE_LIMIT_S)
             except Exception as exc:
                 log.warning("settle_failed", error_type=type(exc).__name__)
             finally:
@@ -380,6 +379,27 @@ async def _run(turn: _Turn) -> None:
                     await asyncio.wait({writer}, timeout=WRITER_DRAIN_S)
                 finally:
                     writer.cancel()  # no-op when done
+
+
+async def _within_deadline(turn: _Turn) -> None:
+    """Run the stages for at most TURN_DEADLINE_S, in their own task.
+
+    Not `asyncio.timeout`: it waits for the cancel to finish, which a frozen database can hang.
+    A shutdown cancel of the turn takes the same way out.
+    """
+    stages = asyncio.create_task(_stages(turn))
+    stages.add_done_callback(read_exception)
+    try:
+        done, _ = await asyncio.wait({stages}, timeout=turn.deps.settings.turn_deadline_s)
+    finally:
+        if not stages.done():
+            stages.cancel()
+            turn.deps.turns.add(stages)  # a strong reference while an abandoned task unwinds
+            stages.add_done_callback(turn.deps.turns.discard)
+            await asyncio.wait({stages}, timeout=STAGE_CANCEL_S)
+    if not done:
+        raise _TurnError("UPSTREAM_INTERRUPTED") from TimeoutError()
+    stages.result()
 
 
 async def _stages(turn: _Turn) -> None:
@@ -459,7 +479,7 @@ async def _searching(turn: _Turn, context: TurnContext, reserved: bool) -> _Hit 
             model=settings.answer_model,
         )
     retrieval = asyncio.create_task(_retrieve(turn, reserved))
-    retrieval.add_done_callback(_read_exception)
+    retrieval.add_done_callback(read_exception)
     try:
         hit = await _lookup(turn, key) if key else None
         if hit is None:
@@ -770,7 +790,7 @@ async def _save_and_cache(turn: _Turn) -> None:
     # One retry. The message ids are fixed, so after a late commit it writes nothing twice.
     for retry in (True, False):
         try:
-            await _bounded(deps.store.save(principal, saved), deps.turns)
+            await bounded(deps.store.save(principal, saved), deps.turns, STORE_LIMIT_S)
             break
         except Exception as exc:
             if not retry:
@@ -792,30 +812,6 @@ async def _save_and_cache(turn: _Turn) -> None:
             "complete",
             ttl_s=deps.settings.answer_cache_ttl_s,
         )
-        await _bounded(put, deps.turns)
+        await bounded(put, deps.turns, STORE_LIMIT_S)
     except Exception as exc:
         log.warning("cache_put_failed", error_type=type(exc).__name__)
-
-
-async def _bounded(call: Coroutine[Any, Any, None], tasks: set[asyncio.Task[None]]) -> None:
-    """Await `call` for at most STORE_LIMIT_S, then raise TimeoutError and leave it cancelled.
-
-    Not `asyncio.timeout`: that waits for the cancel to finish, which a frozen database can hang.
-    """
-    task = asyncio.create_task(call)
-    tasks.add(task)  # a strong reference while an abandoned call unwinds
-    task.add_done_callback(tasks.discard)
-    task.add_done_callback(_read_exception)
-    try:
-        done, _ = await asyncio.wait({task}, timeout=STORE_LIMIT_S)
-    finally:
-        task.cancel()  # no-op when done; never awaited
-    if not done:
-        raise TimeoutError
-    task.result()
-
-
-def _read_exception(task: asyncio.Task[Any]) -> None:
-    """Mark a task's exception as read: else asyncio logs its text."""
-    if not task.cancelled():
-        task.exception()

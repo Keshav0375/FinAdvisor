@@ -30,15 +30,18 @@ from src.auth.principal import Principal, get_principal
 from src.cache import answer_cache
 from src.config import Settings
 from src.llm_gateway.gateway import PROMPT_VERSION
+from src.llm_gateway.types import ErrorEvent, RefusalEvent
 from src.main import create_app, lifespan
 from src.retrieval.interfaces import Passage
 from tests.chat_pipeline.support import (
+    DONE,
     FakeBudget,
     FakeEmbedder,
     FakeGateway,
     FakeReranker,
     FakeRetriever,
     answer_events,
+    cited,
     hanging_gateway,
 )
 from tests.conftest import TEST_VALKEY_URL
@@ -990,10 +993,25 @@ async def test_history_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gateway = FakeGateway()
+    refused = FakeGateway([RefusalEvent(reason="INSUFFICIENT_CONTEXT"), DONE])
+    broken = FakeGateway([*cited(0, "Half."), ErrorEvent(code="UPSTREAM_INTERRUPTED")])
+    # Turns that stay out of the history: refused, interrupted, passages only (no model).
+    left_out: tuple[tuple[str, dict[str, Any], tuple[str, bool]], ...] = (
+        ("refused", {"gateway": refused}, ("refused", True)),
+        ("interrupted", {"gateway": broken}, ("interrupted", True)),
+        ("passages", {"budget": FakeBudget(refused=True)}, ("complete", False)),
+    )
     async with running(world, monkeypatch, seed, gateway) as run:
         first = frames(await run.post("one"))
         meta = one(first, "meta")
         rows = await messages(conn, meta["turn_id"])
+        deps = run.app.state.chat
+        for key, override, expected in left_out:
+            run.app.state.chat = dataclasses.replace(deps, **override)
+            events = frames(await run.post(key, conversation_id=meta["conversation_id"]))
+            row = (await messages(conn, one(events, "meta")["turn_id"]))["assistant"]
+            assert (row["status"], row["model"] is not None) == expected, key
+        run.app.state.chat = deps
         second = frames(await run.post("two", "And then?", conversation_id=meta["conversation_id"]))
 
     assert set(rows) == {"user", "assistant"}

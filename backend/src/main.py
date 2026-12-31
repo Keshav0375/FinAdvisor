@@ -52,8 +52,8 @@ _AUTH_ERRORS: dict[type[FinAdvisorError], tuple[int, str, str, bool]] = {
 }
 # Shutdown: how long past the turn deadline running turns may save and settle, and how long the
 # turns cancelled after that get for the same. Both fit `stop_grace_period` in docker-compose.yml.
-SHUTDOWN_GRACE_S = 5.0
-SHUTDOWN_CANCEL_S = 8.0
+SHUTDOWN_GRACE_S = 4.0
+SHUTDOWN_CANCEL_S = 9.0
 
 
 @asynccontextmanager

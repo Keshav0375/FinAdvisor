@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import date
 from decimal import Decimal
@@ -351,6 +351,25 @@ def hanging_gateway(calls: list[str] | None = None) -> FakeGateway:
     """One cited sentence, then nothing."""
     events = cited(0, "Alpha.")
     return FakeGateway(events, calls=calls, pause_at=len(events))
+
+
+class Stuck:
+    """A call on a frozen connection: it swallows the cancel and returns only after `release`."""
+
+    def __init__(self, real: Callable[..., Awaitable[Any]] | None = None) -> None:
+        self.real = real
+        self.hanging = asyncio.Event()
+        self.release = asyncio.Event()
+        self.cancels = 0
+
+    async def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self.hanging.set()
+        while not self.release.is_set():
+            try:
+                await self.release.wait()
+            except asyncio.CancelledError:
+                self.cancels += 1
+        return None if self.real is None else await self.real(*args, **kwargs)
 
 
 class FakeBudget:

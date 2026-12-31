@@ -3,27 +3,37 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+from collections.abc import AsyncGenerator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from src import main
 from src.cache import answer_cache
 from src.chat_pipeline import pipeline
 from src.chat_pipeline.sse import SseEvent
+from src.llm_gateway.types import GatewayEvent, GatewayRequest
 from tests.chat_pipeline.support import (
     CITED_HEAD,
+    FakeGateway,
+    FakeRetriever,
+    Stuck,
     build_deps,
     collect,
     finish,
     hanging_gateway,
     of,
     pairs,
+    ran,
     shape,
     spin,
     start,
     status,
 )
 from tests.helpers.fake_clock import FakeClock
+from tests.llm_gateway.support import build_settings
 
 INTERRUPTED_ROW = [
     *CITED_HEAD,
@@ -65,6 +75,100 @@ async def test_deadline_and_no_held_connection(monkeypatch: pytest.MonkeyPatch) 
     assert consumer.done()
     await finish(deps)
     _assert_interrupted(events, deps, calls)
+
+
+# What the client got before the stage that never came back.
+STUCK_AT = {
+    "context": [status("checking", "start"), status("checking", "failed")],
+    "retrieve": [*ran("checking"), status("searching", "start"), status("searching", "failed")],
+    "source_meta": [
+        *ran("checking", "searching", "reranking"),
+        ("meta",),
+        status("deciding", "start"),
+        status("deciding", "failed"),
+    ],
+    "gateway": [*CITED_HEAD, status("answering", "failed")],
+}
+
+
+class _StuckGateway(FakeGateway):
+    """Its events come only after the stuck call returns."""
+
+    def __init__(self, calls: list[str]) -> None:
+        super().__init__(calls=calls)
+        self.stuck = Stuck()
+
+    async def stream(self, request: GatewayRequest) -> AsyncGenerator[GatewayEvent, None]:
+        await self.stuck()
+        async for event in super().stream(request):
+            yield event
+
+
+def _stuck_deps(where: str, calls: list[str]) -> tuple[pipeline.ChatDeps, Stuck]:
+    gateway = _StuckGateway(calls)
+    if where == "gateway":
+        return build_deps(calls=calls, gateway=gateway), gateway.stuck
+    deps = build_deps(calls=calls)
+    if where == "retrieve":
+        stuck = Stuck(FakeRetriever(calls=calls)(None, deps.embedder).retrieve)
+        bound = SimpleNamespace(retrieve=stuck)
+        return dataclasses.replace(deps, make_retriever=lambda session, embedder: bound), stuck
+    stuck = Stuck(getattr(deps.store, where))
+    setattr(deps.store, where, stuck)
+    return deps, stuck
+
+
+@pytest.mark.parametrize("end", ["deadline", "cancel"])
+@pytest.mark.parametrize("where", list(STUCK_AT))
+async def test_stage_that_never_unwinds(
+    monkeypatch: pytest.MonkeyPatch, where: str, end: str
+) -> None:
+    clock = FakeClock(monkeypatch)
+    calls: list[str] = []
+    deps, stuck = _stuck_deps(where, calls)
+    stream = await start(deps)
+    task = next(iter(deps.turns))  # before any other await: only the turn is there
+    events: list[SseEvent] = []
+    consumer = asyncio.create_task(collect(stream, events))
+    try:
+        await asyncio.wait_for(stuck.hanging.wait(), 5)
+        if end == "deadline":
+            await clock.advance(59)
+            assert not consumer.done()
+            await clock.advance(3)
+        else:
+            task.cancel()
+            await clock.advance(2)
+        await spin()
+
+        assert consumer.done()
+        assert task.done() and task.cancelled() == (end == "cancel")
+        assert stuck.cancels >= 1
+        assert shape(events) == [*STUCK_AT[where], ("error",)]
+        assert of(events, "error") == INTERRUPTED
+        [saved] = deps.store.saved  # type: ignore[attr-defined]
+        assert saved.status == "failed"
+        assert calls.count("settle") == 1
+        sent = list(events)
+    finally:
+        stuck.release.set()
+
+    # The abandoned stage comes back: no event and no paid call after the turn has ended.
+    paid = [name for name in calls if name in ("rerank", "gateway")]
+    await finish(deps)
+    assert events == sent
+    assert list(saved.events) == sent
+    if where != "gateway":
+        assert [name for name in calls if name in ("rerank", "gateway")] == paid
+    assert calls.count("settle") == 1
+
+
+def test_shutdown_bound_fits_the_grace_period() -> None:
+    # What a cancelled turn may still need: the stage unwind, two saves, settle, the writer.
+    tail = pipeline.STAGE_CANCEL_S + 3 * pipeline.STORE_LIMIT_S + pipeline.WRITER_DRAIN_S
+    assert tail <= main.SHUTDOWN_CANCEL_S
+    bound = build_settings().turn_deadline_s + main.SHUTDOWN_GRACE_S + main.SHUTDOWN_CANCEL_S
+    assert bound < 75  # `stop_grace_period` of the api in docker-compose.yml
 
 
 class _HangingSave:
@@ -149,7 +253,7 @@ async def test_cancel_during_stream() -> None:
     _assert_interrupted(events, deps, calls)
 
 
-@pytest.mark.parametrize("hangs", ["save", "put"])
+@pytest.mark.parametrize("hangs", ["save", "put", "settle"])
 async def test_hanging_save_and_put_end(monkeypatch: pytest.MonkeyPatch, hangs: str) -> None:
     clock = FakeClock(monkeypatch)
     calls: list[str] = []
@@ -157,6 +261,8 @@ async def test_hanging_save_and_put_end(monkeypatch: pytest.MonkeyPatch, hangs: 
     hung = _HangingSave()
     if hangs == "save":
         deps.store.save = hung  # type: ignore[method-assign]
+    elif hangs == "settle":
+        deps.budget.settle = hung  # type: ignore[method-assign]
     else:
         monkeypatch.setattr(answer_cache, "put", hung)
     events: list[SseEvent] = []
@@ -170,7 +276,7 @@ async def test_hanging_save_and_put_end(monkeypatch: pytest.MonkeyPatch, hangs: 
 
     assert consumer.done()
     assert hung.calls == (2 if hangs == "save" else 1)
-    assert calls.count("settle") == 1
+    assert calls.count("settle") == (0 if hangs == "settle" else 1)  # the hung one records none
     assert shape(events)[-1] == ("done",)
     assert of(events, "error") == []
     assert deps.turns == set()
