@@ -12,6 +12,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from src.api.rate_limit import limit_chat
 from src.auth.principal import get_principal
 from src.chat_pipeline.store import TurnStore
 from src.errors import ApiError, AuthenticationError
@@ -36,6 +37,7 @@ def build_app(**deps: Any) -> FastAPI:
     app.state.chat = build_deps(**deps)
     app.state.settings = app.state.chat.settings
     app.dependency_overrides[get_principal] = lambda: PRINCIPAL
+    app.dependency_overrides[limit_chat] = lambda: None  # no app.state.valkey here
     return app
 
 
