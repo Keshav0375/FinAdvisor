@@ -162,6 +162,8 @@ async def test_request_id(
     async def boom() -> None:
         raise RuntimeError("boom")
 
+    app.add_api_route("/v1/boom", boom)
+
     configure_logging(json_output=True)
     async with client_of(app) as client:
 
@@ -201,6 +203,15 @@ async def test_request_id(
         assert (limited.status_code, limited.headers.get("X-Request-Id")) == (429, sent)
         failed = await client.get("/boom", headers=own)
         assert (failed.status_code, failed.headers.get("X-Request-Id")) == (500, sent)
+        assert "cache-control" not in failed.headers
+        # The edge's own refusals and the 500 of a /v1/ route are not stored either.
+        monkeypatch.setattr("src.api.edge.monotonic", lambda: 6060.0)
+        crashed = await client.get("/v1/boom", headers=own)
+        limited = await client.get("/v1/boom", headers=own)
+        assert (crashed.status_code, limited.status_code) == (500, 429)
+        for refused in (too_long, crashed, limited):
+            assert refused.headers.get("cache-control") == "no-store"
+        assert "cache-control" not in (await client.get("/healthz")).headers
 
 
 async def test_ping_arrives(monkeypatch: pytest.MonkeyPatch) -> None:

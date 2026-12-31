@@ -7,6 +7,7 @@ here gets a fresh id.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 import uuid
@@ -158,6 +159,7 @@ async def test_me(
         async def me() -> Any:
             response = await run.client.get("/v1/me", headers=bearer)
             assert response.status_code == 200, response.text
+            assert response.headers.get("cache-control") == "no-store"
             return response.json()
 
         assert await me() == expected
@@ -295,6 +297,7 @@ async def test_other_user_404(
 ) -> None:
     conversation, answer = await _conversation_with_turn(conn, world.a)
     colleague = await _new(conn, "users", world.a)
+    admin = await _new(conn, "users", world.a, role="admin")
     path = f"/v1/conversations/{conversation}"
     count = "SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM feedback)"
     before = tuple(await conn.fetchrow(count))
@@ -303,7 +306,11 @@ async def test_other_user_404(
         # The owner sees it, so the refusals below are about the caller.
         assert (await _get(run, path))["id"] == str(conversation)
         assert len((await _get(run, f"{path}/messages"))["items"]) == 2
-        for stranger in (principal_of(world.a, colleague), principal_of(world.b)):
+        for stranger in (
+            principal_of(world.a, colleague),
+            dataclasses.replace(principal_of(world.a, admin), role="admin"),
+            principal_of(world.b),
+        ):
             run.who[0] = stranger
             for response in (
                 await run.client.get(path),
@@ -312,6 +319,7 @@ async def test_other_user_404(
                 await _feedback(run, answer, 1),
             ):
                 assert error_of(response, 404)["code"] == "NOT_FOUND"
+                assert response.headers.get("cache-control") == "no-store"
             assert str(conversation) not in await _listed(run)
 
     deleted = "SELECT deleted_at FROM conversations WHERE id = $1"

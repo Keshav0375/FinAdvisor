@@ -46,6 +46,17 @@ def _replay(body: bytes, receive: Receive) -> Receive:
     return replay
 
 
+def _no_store(send: Send) -> Send:
+    """`/v1/` answers hold personal data (arch 17.10); a route's own `Cache-Control` wins."""
+
+    async def no_store(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            MutableHeaders(scope=message).setdefault("Cache-Control", "no-store")
+        await send(message)
+
+    return no_store
+
+
 class EdgeMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -74,6 +85,8 @@ class EdgeMiddleware:
             await self.app(scope, receive, send)
             return
         start = perf_counter()
+        if scope["path"].startswith("/v1/"):
+            send = _no_store(send)  # before `tracked`, so the 500 below gets it too
         # In place: a copy of the scope would lose the `state` that carries `log_ids`.
         scope["headers"] = [(k, v) for k, v in scope["headers"] if not _forgeable(k)]
         request_id = _request_id(Headers(scope=scope).get("x-request-id", ""))
