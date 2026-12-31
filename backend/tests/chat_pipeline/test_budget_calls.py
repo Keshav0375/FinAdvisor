@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
 import structlog
 
+from src.chat_pipeline import pipeline
 from src.llm_gateway.budget import turn_amount_usd
+from src.llm_gateway.meter import cost_usd
 from src.llm_gateway.transport import KongTransport
-from src.llm_gateway.types import ErrorEvent
+from src.llm_gateway.types import ErrorEvent, GatewayMessage
 from src.observability.tracing import user_hash
+from src.retrieval.embeddings import EmbedClient, InMemoryEmbeddingCache
+from src.retrieval.interfaces import Passage
 from src.retrieval.rerank import LunaRerankClient
 from tests.chat_pipeline.fakes import FakeValkey
 from tests.chat_pipeline.support import (
@@ -21,9 +27,12 @@ from tests.chat_pipeline.support import (
     TENANT,
     FakeBudget,
     FakeGateway,
+    FakeRetriever,
+    FakeStore,
     build_deps,
     finish,
     hanging_gateway,
+    make_passage,
     of,
     run,
     spin,
@@ -163,3 +172,121 @@ async def test_ids_on_rerank_request() -> None:
     [row] = ledger.rows
     assert str(row["turn_id"]) == of(events, "meta")[0]["turn_id"]
     assert (row["tenant_id"], row["month"]) == (TENANT, MONTH)
+
+
+def _passages(count: int, size: int) -> list[Passage]:
+    return [
+        make_passage(UUID(int=100 + n), UUID(int=200 + n), f"{n}.1", "p" * size)
+        for n in range(count)
+    ]
+
+
+async def test_no_answer_call_above_reservation() -> None:
+    from src.llm_gateway.budget import RESERVE_MIN_USD  # here, so the other tests still collect
+    from src.llm_gateway.meter import worst_case_usd
+
+    settings = build_settings()
+    # Plain text: a control character would make the rerank top up too.
+    question = ("word " * 4000)[:16384]
+    history = [
+        GatewayMessage(role=role, content=content)
+        for _ in range(4)
+        for role, content in (("user", "u" * 16384), ("assistant", "a" * 4800))
+    ]
+
+    for refuse in (False, True):
+        budget = FakeBudget(refuse_top_up=refuse)
+        sent: list[tuple[bytes, Decimal]] = []
+
+        def kong(
+            request: httpx.Request,
+            budget: FakeBudget = budget,
+            sent: list[tuple[bytes, Decimal]] = sent,
+        ) -> httpx.Response:
+            held = max(budget.amounts[0], RESERVE_MIN_USD) + sum(budget.top_ups, Decimal(0))
+            sent.append((request.content, held))
+            return sse_reply([ANSWER])
+
+        deps = build_deps(
+            budget=budget,
+            store=FakeStore(history=history),
+            gateway=gateway_over(settings, kong),
+        )
+        events = await run(deps, pipeline.ChatRequest(message=question))
+
+        if refuse:
+            assert sent == []
+            assert of(events, "degraded") == [{"reason": "retrieval_only"}]
+            assert [d["text"] for d in of(events, "delta")] != []
+            assert of(events, "done") == [{"finish_reason": "retrieval_only"}]
+            assert deps.budget.calls.count("settle") == 1  # type: ignore[attr-defined]
+            continue
+        [(content, held)] = sent
+        n = len(content)
+        worst = cost_usd("openai", settings.answer_model, n, 0, n, 1200)
+        assert worst > Decimal("0.1")
+        assert worst <= held - RESERVE_MIN_USD
+        assert budget.top_ups == [worst_case_usd(json.loads(content))]
+
+
+async def test_rerank_excess_is_topped_up_or_skipped() -> None:
+    from src.llm_gateway.budget import RESERVE_MIN_USD
+
+    settings = build_settings()
+    question = "\x01" * 16384  # six body bytes per character, in the rerank call twice over
+
+    for refuse in (False, True):
+        budget = FakeBudget(refuse_top_up=refuse)
+        calls: list[str] = []
+        sent: dict[str, list[bytes]] = {"embeddings": [], "aux": []}
+        held: list[Decimal] = []
+
+        def kong(
+            request: httpx.Request,
+            budget: FakeBudget = budget,
+            sent: dict[str, list[bytes]] = sent,
+            held: list[Decimal] = held,
+        ) -> httpx.Response:
+            route = request.url.path.rsplit("/", 1)[-1]
+            sent[route].append(request.content)
+            if route == "embeddings":
+                data = [{"index": 0, "embedding": [0.0] * settings.embed_dim}]
+                return httpx.Response(200, json={"data": data, "usage": {"prompt_tokens": 10}})
+            held.append(max(budget.amounts[0], RESERVE_MIN_USD) + sum(budget.top_ups, Decimal(0)))
+            scores = {"scores": [{"id": i, "score": 99 if i == 0 else 10} for i in range(15)]}
+            message = {"content": json.dumps(scores)}
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": message, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+                },
+            )
+
+        passages = _passages(15, 2048)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(kong)) as http:
+            transport = KongTransport(settings, http, FakeLedger())
+            deps = build_deps(
+                calls=calls,
+                budget=budget,
+                store=FakeStore(passages=passages),
+                reranker=LunaRerankClient(transport, settings),
+                embedder=EmbedClient(settings, transport, InMemoryEmbeddingCache()),
+                make_retriever=FakeRetriever(passages, calls=calls),
+            )
+            events = await run(deps, pipeline.ChatRequest(message=question))
+
+        assert len(sent["embeddings"]) == 1
+        if refuse:
+            assert sent["aux"] == []
+            states = [d["state"] for d in of(events, "status") if d["stage"] == "reranking"]
+            assert states == ["skipped"]
+            continue
+        [rerank] = sent["aux"]
+        [embed] = sent["embeddings"]
+        r, e = len(rerank), len(embed)
+        out = json.loads(rerank)["max_completion_tokens"]
+        need = cost_usd("openai", settings.rerank_model, r, 0, r, out)
+        need += settings.embed_max_attempts * cost_usd("openai", settings.embed_model, e, 0, e, 0)
+        assert need > RESERVE_MIN_USD  # else the case is empty
+        assert held == [need]

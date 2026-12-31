@@ -11,7 +11,6 @@ import structlog
 from structlog.testing import capture_logs
 
 from src.chat_pipeline import pipeline
-from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from src.llm_gateway.types import CitationEvent
@@ -27,7 +26,14 @@ from tests.chat_pipeline.support import (
     uncited,
 )
 from tests.helpers.http_replay import replay  # noqa: F401  (fixture)
-from tests.llm_gateway.support import CHUNK_1, DOC_1, FakeLedger, build_settings, passage
+from tests.llm_gateway.support import (
+    CHUNK_1,
+    DOC_1,
+    AlwaysAllowBudget,
+    FakeLedger,
+    build_settings,
+    passage,
+)
 
 
 def _four(dropped: int) -> list[Any]:

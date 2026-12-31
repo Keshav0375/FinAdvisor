@@ -197,7 +197,10 @@ class Seed:
 
 
 async def allow_egress(conn: asyncpg.Connection, world: World) -> None:
-    await conn.execute("UPDATE tenants SET llm_egress_ack = true WHERE id = $1", world.a["tenant"])
+    await conn.execute(
+        "UPDATE tenants SET llm_egress_ack = true, monthly_budget_usd = 100 WHERE id = $1",
+        world.a["tenant"],
+    )
 
 
 @pytest.fixture

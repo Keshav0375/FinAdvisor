@@ -138,6 +138,10 @@ def _refused_reserve() -> dict[str, Any]:
     return {"budget": FakeBudget(refused=True)}
 
 
+def _refused_top_up() -> dict[str, Any]:
+    return {"budget": FakeBudget(refuse_top_up=True)}
+
+
 def _gateway_passages_only() -> dict[str, Any]:
     events = [DegradedEvent(reason="retrieval_only"), DoneEvent(stop_reason="retrieval_only")]
     return {"gateway": FakeGateway(events)}
@@ -192,6 +196,17 @@ ROWS = {
             *PASSAGES_ONLY_TAIL,
         ],
     ),
+    "answer top_up refused": (
+        _refused_top_up,
+        [
+            *ran("checking", "searching", "reranking"),
+            ("meta",),
+            *ran("deciding"),
+            status("answering", "skipped"),
+            status("verifying", "skipped"),
+            *PASSAGES_ONLY_TAIL,
+        ],
+    ),
     "passages only from the gateway": (
         _gateway_passages_only,
         [
@@ -225,6 +240,8 @@ async def test_refusal_and_passages_only(row: str) -> None:
         assert facts(events, "deciding") == {"answer": False}
     if row in ("no rerank score, passages only", "reserve refused, no hit"):
         assert facts(events, "deciding") == {"answer": False}
+    if row == "answer top_up refused":
+        assert facts(events, "deciding")["answer"] is True
     if row == "error":
         assert of(events, "error") == [{"code": "UNAVAILABLE", "retryable": True}]
         failed = [d for d in of(events, "status") if d["state"] == "failed"]

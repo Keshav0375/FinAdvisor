@@ -52,6 +52,10 @@ async def _grant_writes(admin: asyncpg.Connection, role: str) -> None:
     )
 
 
+# A tenant writes its own budget rows; fa_eval only as the eval tenant (0010).
+BUDGET_TABLES = ("tenant_budget", "budget_reservation")
+
+
 @pytest.mark.parametrize("role", APP_ROLES)
 async def test_cross_tenant_read(
     conn: asyncpg.Connection,
@@ -206,9 +210,9 @@ async def test_update_into_public(
         # The tables where this role has an update policy refuse the new row; elsewhere no row
         # can be updated at all.
         writable = {
-            "fa_app": {*SUBJECT_TABLES, "outbox", "users"},
+            "fa_app": {*SUBJECT_TABLES, "outbox", "users", *BUDGET_TABLES},
             "fa_worker": set(TENANT_TABLES) - {"users", "messages", *SUBJECT_TABLES},
-            "fa_eval": set(),
+            "fa_eval": set(BUDGET_TABLES),
         }[role]
         async with principal(db, own["tenant"], own["user"], role="admin"):
             for table in TENANT_TABLES:

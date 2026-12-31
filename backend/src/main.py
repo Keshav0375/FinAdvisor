@@ -27,7 +27,7 @@ from src.errors import (
     FinAdvisorError,
     WrongCellError,
 )
-from src.llm_gateway.budget import AlwaysAllowBudget
+from src.llm_gateway.budget import TenantBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.meter import Ledger
 from src.llm_gateway.transport import KongTransport, build_http_client
@@ -50,9 +50,11 @@ _AUTH_ERRORS: dict[type[FinAdvisorError], tuple[int, str, str, bool]] = {
     WrongCellError: (421, "WRONG_CELL", "This request was sent to the wrong cell.", False),
 }
 # Shutdown: how long past the turn deadline running turns may save and settle, and how long the
-# turns cancelled after that get for the same. Both fit `stop_grace_period` in docker-compose.yml.
+# turns cancelled after that get for the same; then the ledger writes still running get their own.
+# All fit `stop_grace_period` in docker-compose.yml: 60 (turn deadline) + 4 + 9 + 1 < 75.
 SHUTDOWN_GRACE_S = 4.0
 SHUTDOWN_CANCEL_S = 9.0
+SHUTDOWN_DRAIN_S = 1.0
 
 
 @asynccontextmanager
@@ -92,7 +94,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     turns: set[asyncio.Task[None]] = set()
     async with build_http_client() as http:
         transport = KongTransport(settings, http, Ledger(app.state.db))
-        budget = AlwaysAllowBudget()
+        budget = TenantBudget(app.state.db, transport)
         app.state.chat = ChatDeps(
             settings=settings,
             db=app.state.db,
@@ -123,6 +125,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 await asyncio.wait(
                     {asyncio.gather(*pending, return_exceptions=True)}, timeout=SHUTDOWN_CANCEL_S
                 )
+        # A ledger row outlives the turn that paid for it.
+        await transport.drain(limit_s=SHUTDOWN_DRAIN_S)
 
     if app.state.tracer is not None:
         app.state.tracer.shutdown()

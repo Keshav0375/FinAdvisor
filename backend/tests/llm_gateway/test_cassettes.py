@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from tests.helpers.http_replay import (
@@ -17,6 +16,7 @@ from tests.helpers.http_replay import (
     ReplaySession,
 )
 from tests.llm_gateway.support import (
+    AlwaysAllowBudget,
     Event,
     FakeLedger,
     build_settings,

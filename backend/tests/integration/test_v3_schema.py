@@ -40,6 +40,7 @@ COLUMNS: dict[str, dict[str, str]] = {
         "acl_version": "bigint",
         "active_embed_gen": "smallint",
         "llm_egress_ack": "boolean",
+        "monthly_budget_usd": "numeric(12,6)",
     },
     "users": {
         "tenant_id": "uuid",
@@ -198,6 +199,14 @@ COLUMNS: dict[str, dict[str, str]] = {
         "month": "date",
         "estimated": "boolean",
     },
+    "tenant_budget": {"tenant_id": "uuid", "month": "date", "used_usd": "numeric(12,6)"},
+    "budget_reservation": {
+        "turn_id": "uuid",
+        "tenant_id": "uuid",
+        "month": "date",
+        "amount_usd": "numeric(12,6)",
+        "created_at": TS,
+    },
     "langfuse_usage": {"month": "date", "units": "bigint"},
     "eval_scores": {
         "tenant_id": "uuid",
@@ -269,6 +278,8 @@ UNIQUE_KEYS = {
     "erasure_proof": {"PK (tenant_id, request_id)"},
     "llm_ledger": {"PK (id)"},
     "langfuse_usage": {"PK (month)"},
+    "tenant_budget": {"PK (tenant_id, month)"},
+    "budget_reservation": {"PK (turn_id)"},
     "eval_scores": {"PK (tenant_id, id)"},
     "feedback": {"PK (tenant_id, id)", "(tenant_id, user_id, message_id)"},
 }
@@ -335,6 +346,9 @@ DEFAULTS = {
     "tenants.acl_version": "0",
     "tenants.active_embed_gen": "2",
     "tenants.llm_egress_ack": "false",
+    "tenants.monthly_budget_usd": "0",
+    "tenant_budget.used_usd": "0",
+    "budget_reservation.created_at": "now()",
     "document_versions.scan_passed": "false",
     "conversations.created_at": "now()",
     "conversations.updated_at": "now()",
@@ -554,7 +568,7 @@ def test_all_tables_exist(new_database: Callable[[], str]) -> None:  # noqa: F81
     for line in found:
         table, column, column_type = line.split("|")
         columns.setdefault(table, {})[column] = column_type
-    assert len(COLUMNS) == 18
+    assert len(COLUMNS) == 20
     assert set(columns) == set(COLUMNS) | V2_TABLES
     for table, expected in COLUMNS.items():
         assert columns[table] == expected, table

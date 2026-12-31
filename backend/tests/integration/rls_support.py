@@ -6,6 +6,8 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import asyncpg
@@ -95,6 +97,13 @@ def row_for(table: str, ids: dict[str, uuid.UUID]) -> dict[str, Any]:
     """`_row` plus the tables it does not cover."""
     tenant = ids["tenant"]
     others: dict[str, dict[str, Any]] = {
+        "tenant_budget": {"tenant_id": tenant, "month": date(2026, 1, 1)},
+        "budget_reservation": {
+            "turn_id": uuid.uuid4(),
+            "tenant_id": tenant,
+            "month": date(2026, 1, 1),
+            "amount_usd": Decimal("0.015"),
+        },
         "tenants": {"id": uuid.uuid4(), "slug": uuid.uuid4().hex, "kind": "firm"},
         "ingest_jobs": {
             "tenant_id": tenant,
@@ -148,6 +157,8 @@ TENANT_TABLES = (
     "erasure_proof",
     "eval_scores",
     "feedback",
+    "tenant_budget",
+    "budget_reservation",
 )
 _EXTRA_ROWS = (
     "turn_events",
@@ -158,6 +169,8 @@ _EXTRA_ROWS = (
     "erasure_proof",
     "eval_scores",
     "feedback",
+    "tenant_budget",
+    "budget_reservation",
 )
 
 

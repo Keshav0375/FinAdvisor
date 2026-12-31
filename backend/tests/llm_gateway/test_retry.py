@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 from src.config import Settings
-from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KONG_MAX_BODY_BYTES, KongTransport, build_http_client
 from tests.llm_gateway.support import (
@@ -21,6 +20,7 @@ from tests.llm_gateway.support import (
     TAIL,
     USAGE_EVENT,
     A,
+    AlwaysAllowBudget,
     B,
     Event,
     FakeLedger,

@@ -7,7 +7,6 @@ import asyncio
 import pytest
 
 from src.chat_pipeline.sse import sse_frames
-from src.llm_gateway.budget import AlwaysAllowBudget
 from src.llm_gateway.gateway import LLMGateway
 from src.llm_gateway.transport import KongTransport, build_http_client
 from tests.chat_pipeline.support import (
@@ -22,7 +21,7 @@ from tests.chat_pipeline.support import (
 )
 from tests.helpers.fake_clock import FakeClock
 from tests.helpers.http_replay import replay  # noqa: F401  (fixture)
-from tests.llm_gateway.support import FakeLedger, build_settings
+from tests.llm_gateway.support import AlwaysAllowBudget, FakeLedger, build_settings
 
 PING = b": ping\n\n"
 

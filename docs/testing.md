@@ -60,6 +60,12 @@ call. `backend/tests/llm_gateway/test_cassettes.py` replays them under the base 
 `backend/tests/unit/test_embed.py`. `openai_rerank` (URL `/llm/aux`, hand-made scores) is replayed by
 `backend/tests/unit/test_rerank.py`.
 
+## Tenant budget
+
+A tenant starts with `monthly_budget_usd` = 0, so every answer is passages only. Until the seed
+exists (E4-T10), set a limit by SQL as the Postgres admin (`fa_app` may not, and FORCE RLS hides
+the row from `fa_owner`): `UPDATE tenants SET monthly_budget_usd = 4 WHERE id = '<tenant id>';`
+
 ## Race harness
 
 `run_interleavings(step_a, step_b, n, seed, *, engine, invariant, setup=None, cleanup=None)` in
