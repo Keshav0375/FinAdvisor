@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 import structlog
@@ -49,6 +51,13 @@ def cost_usd(
         + tokens_out * rate.output
     )
     return per_million.scaleb(-6)
+
+
+def worst_case_usd(body: dict[str, Any]) -> Decimal:
+    """Upper bound of one call: a token is at least one byte, all input at the cache-write price."""
+    encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    size = len(encoded.encode())
+    return cost_usd("openai", body["model"], size, 0, size, body.get("max_completion_tokens", 0))
 
 
 class Ledger:

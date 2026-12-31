@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
@@ -72,8 +73,8 @@ def _http_url(value: str, http_ok: Callable[[str], bool], allowed: str) -> str:
     return value
 
 
-class Settings(BaseSettings):
-    """The one typed config. No credential has a default; a missing required key fails boot."""
+class LedgerStoreSettings(BaseSettings):
+    """What `ledger_export mtd` reads: it runs where there is no database and no Kong key."""
 
     # hide_input_in_errors keeps env values (secrets included) out of ValidationError text.
     model_config = SettingsConfigDict(
@@ -82,6 +83,27 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+
+    # S3 persist bucket (embedding cache, prefix embeddings/; spend ledger, prefix ledger/)
+    persist_bucket: str | None = _env("PERSIST_BUCKET", default=None)
+    s3_timeout_s: float = _env("S3_TIMEOUT_S", default=5.0, gt=0)
+    s3_max_attempts: int = _env("S3_MAX_ATTEMPTS", default=2, ge=1, le=10)
+    # `mtd` exits 3 when the month's ledger object holds this much or more (arch 09 9.5).
+    preflight_ledger_max_usd: Decimal = _env(
+        "PREFLIGHT_LEDGER_MAX_USD", default=Decimal("20"), gt=0
+    )
+
+    @field_validator("persist_bucket", mode="before")
+    @classmethod
+    def _unfilled_is_unset(cls, value: object) -> object:
+        # Optional keys: a blank or placeholder line (as in .env.example) must not stop boot.
+        if isinstance(value, str) and value.strip().lower() in PLACEHOLDER_SECRETS | {""}:
+            return None
+        return value
+
+
+class Settings(LedgerStoreSettings):
+    """The one typed config. No credential has a default; a missing required key fails boot."""
 
     env_profile: Literal["dev", "demo", "prod"] = _env("ENV_PROFILE", default="dev")
 
@@ -177,11 +199,6 @@ class Settings(BaseSettings):
     embed_query_timeout_ms: int = _env("EMBED_QUERY_TIMEOUT_MS", default=350, gt=0)
     embed_document_timeout_s: float = _env("EMBED_DOCUMENT_TIMEOUT_S", default=30.0, gt=0)
 
-    # S3 persist bucket (embedding cache, prefix embeddings/)
-    persist_bucket: str | None = _env("PERSIST_BUCKET", default=None)
-    s3_timeout_s: float = _env("S3_TIMEOUT_S", default=5.0, gt=0)
-    s3_max_attempts: int = _env("S3_MAX_ATTEMPTS", default=2, ge=1, le=10)
-
     # Langfuse: host and both keys are required only when enabled
     langfuse_enabled: bool = _env("LANGFUSE_ENABLED", default=False)
     langfuse_host: str | None = _env("LANGFUSE_HOST", default=None)
@@ -268,14 +285,6 @@ class Settings(BaseSettings):
             raise ValueError("must not be empty")
         if secret.lower() in PLACEHOLDER_SECRETS:
             raise ValueError("is still a placeholder; set a real value")
-        return value
-
-    @field_validator("persist_bucket", mode="before")
-    @classmethod
-    def _unfilled_is_unset(cls, value: object) -> object:
-        # Optional keys: a blank or placeholder line (as in .env.example) must not stop boot.
-        if isinstance(value, str) and value.strip().lower() in PLACEHOLDER_SECRETS | {""}:
-            return None
         return value
 
     @field_validator("kong_llm_api_key", mode="after")

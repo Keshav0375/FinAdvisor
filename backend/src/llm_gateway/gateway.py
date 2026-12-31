@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import json
 from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -14,7 +13,7 @@ import structlog
 
 from src.config import Settings
 from src.llm_gateway.budget import Budget
-from src.llm_gateway.meter import cost_usd
+from src.llm_gateway.meter import worst_case_usd
 from src.llm_gateway.openai_adapter import build_body, read_chunk, usage_event
 from src.llm_gateway.parser import AnswerParser, iter_sse_data
 from src.llm_gateway.transport import KongTransport
@@ -102,16 +101,9 @@ class LLMGateway:
     async def _top_up(self, request: GatewayRequest, body: dict[str, Any]) -> bool:
         """Reserve the worst case of one more call; no reservation, no retry."""
         try:
-            # The bytes httpx sends.
-            encoded = json.dumps(
-                body, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-            ).encode()
-            # shortcut: bytes / 3 as in transport.py, not a true bound; check in E9-T1.
-            tokens = (len(encoded) + 2) // 3
-            amount = cost_usd(
-                "openai", request.model, tokens, 0, tokens, request.max_completion_tokens
+            return await self._budget.top_up(
+                request.tenant_id, request.turn_id, worst_case_usd(body)
             )
-            return await self._budget.top_up(request.tenant_id, request.turn_id, amount)
         except Exception as exc:
             log.warning("budget_top_up_failed", error=type(exc).__name__)
             return False

@@ -51,8 +51,10 @@ from src.chat_pipeline.turn_stream import read_turn, stream_key, write_stream
 from src.config import Settings
 from src.errors import ApiError, FinAdvisorError
 from src.ids import new_id, to_uuid
-from src.llm_gateway.budget import Budget, turn_amount_usd
+from src.llm_gateway.budget import RESERVE_MIN_USD, Budget, turn_amount_usd
 from src.llm_gateway.gateway import PROMPT_VERSION, LLMGateway, load_static_policy
+from src.llm_gateway.meter import worst_case_usd
+from src.llm_gateway.openai_adapter import build_body
 from src.llm_gateway.types import (
     CitationEvent,
     DegradedEvent,
@@ -67,7 +69,7 @@ from src.llm_gateway.types import (
 from src.pii.fallback import RegexRedactor
 from src.retrieval.gate import gate
 from src.retrieval.interfaces import Embedder, EmbedUnavailable, Passage, RetrievalResult
-from src.retrieval.rerank import LunaRerankClient, rerank_passages
+from src.retrieval.rerank import LunaRerankClient, rerank_body, rerank_passages
 from src.retrieval.retriever import Retriever, SourceMeta
 
 log = structlog.get_logger()
@@ -570,6 +572,25 @@ async def _reranking(
         turn.skip("reranking")
         return passages, False
     assert turn.question is not None
+    # The reservation pays the embed and a usual rerank; only an excess is added (arch 09 9.5).
+    settings = turn.deps.settings
+    docs = [p.text for p in passages[: settings.rerank_candidates]]
+    embed = {
+        "model": settings.embed_model,
+        "input": [turn.question],
+        "dimensions": settings.embed_dim,
+    }
+    excess = (
+        worst_case_usd(rerank_body(turn.question, docs, settings))
+        + settings.embed_max_attempts * worst_case_usd(embed)
+        - RESERVE_MIN_USD
+    )
+    if excess > 0 and not await turn.deps.budget.top_up(
+        turn.principal.tenant_id, turn.turn_id, excess
+    ):
+        turn.cache_key = None
+        turn.skip("reranking")
+        return passages, False
     turn.start("reranking")
     reranked = await rerank_passages(
         turn.question, passages, turn.deps.reranker, turn.deps.settings
@@ -650,6 +671,12 @@ async def _answering(turn: _Turn, history: list[GatewayMessage], sources: list[_
         return _citation(citation.sentence, passage, meta, citation.quote, span)
 
     turn.documents = {str(passage.chunk_id): meta.document_id for passage, meta in sources}
+    # No answer call above the reservation: its whole worst case is added first.
+    amount = worst_case_usd(build_body(request, settings))
+    if not await turn.deps.budget.top_up(principal.tenant_id, turn.turn_id, amount):
+        turn.skip("answering", "verifying")
+        _passages_only(turn, sources)
+        return
     turn.start("answering")
     turn.model = settings.answer_model
     delta: DeltaEvent | None = None  # waits for its citations

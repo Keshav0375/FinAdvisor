@@ -99,6 +99,31 @@ def _scores(reply: Any, count: int) -> list[tuple[int, float]] | None:
     return [(index, found[index] / 100) for index in range(count)]
 
 
+def rerank_body(query: str, docs: list[str], settings: Settings) -> dict[str, Any]:
+    """The request of one rerank; the pipeline sizes its budget top-up from it."""
+    user = {
+        "question": query,
+        "candidates": [{"id": i, "text": text} for i, text in enumerate(docs)],
+    }
+    return {
+        "model": settings.rerank_model,
+        "reasoning_effort": settings.llm_reasoning_effort,
+        "max_completion_tokens": _MAX_COMPLETION_TOKENS,
+        "store": False,
+        # Explicit mode with no breakpoint writes no prompt cache (arch 12.4).
+        "prompt_cache_options": {"mode": "explicit"},
+        "messages": [
+            {"role": "system", "content": RERANK_SYSTEM},
+            # One JSON string: a passage cannot close its field and pose as an instruction.
+            {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+        ],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "rerank_scores", "strict": True, "schema": _SCHEMA},
+        },
+    }
+
+
 class LunaRerankClient:
     def __init__(self, transport: KongPost, settings: Settings) -> None:
         self._transport = transport
@@ -111,27 +136,7 @@ class LunaRerankClient:
         """
         if not docs:
             return []
-        user = {
-            "question": query,
-            "candidates": [{"id": i, "text": text} for i, text in enumerate(docs)],
-        }
-        body = {
-            "model": self._settings.rerank_model,
-            "reasoning_effort": self._settings.llm_reasoning_effort,
-            "max_completion_tokens": _MAX_COMPLETION_TOKENS,
-            "store": False,
-            # Explicit mode with no breakpoint writes no prompt cache (arch 12.4).
-            "prompt_cache_options": {"mode": "explicit"},
-            "messages": [
-                {"role": "system", "content": RERANK_SYSTEM},
-                # One JSON string: a passage cannot close its field and pose as an instruction.
-                {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
-            ],
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "rerank_scores", "strict": True, "schema": _SCHEMA},
-            },
-        }
+        body = rerank_body(query, docs, self._settings)
         timeout_s = self._settings.rerank_timeout_ms / 1000
         # shortcut: a reply that lands during post_json's ledger wait (<= 0.1 s) is lost to the
         # deadline; revisit if retrieval_degraded shows it.

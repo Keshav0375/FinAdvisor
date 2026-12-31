@@ -1,8 +1,9 @@
 """Database roles and row-level security (arch 05 5.4 and 05-1 5.11).
 
 Migration 0003 creates the roles, grants and policies; 0004 adds the user lookup policy and 0005
-the worker's read of the embedding generations; 0006 drops answer_cache. This module holds what the
-runtime and the tests share with them, and the check that the connected role cannot get around RLS.
+the worker's read of the embedding generations; 0006 drops answer_cache; 0010 adds the tenant budget
+tables and the ledger policies of fa_worker and fa_eval. This module holds what the runtime and the
+tests share with them, and the check that the connected role cannot get around RLS.
 """
 
 from __future__ import annotations
@@ -46,7 +47,9 @@ _POLICY_SUFFIXES: dict[str, tuple[str, ...]] = {
     "erasure_proof": ("worker",),
     "eval_scores": ("worker",),
     "embedding_generations": ("read", "worker", "select_worker"),
-    "llm_ledger": ("read", "insert"),
+    "llm_ledger": ("read", "insert", "read_worker", "insert_worker", "insert_eval"),
+    "tenant_budget": _SHARED,
+    "budget_reservation": _SHARED,
     "langfuse_usage": ("app", "read"),
     "alembic_version": ("owner",),
 }

@@ -6,8 +6,9 @@ import asyncio
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +49,27 @@ def _ids(
         "turn_id": turn_id or bound.get("turn_id"),
         "month": month or bound.get("budget_month"),
     }
+
+
+def _turn_key(turn_id: object) -> str | None:
+    """None: no turn, or a bad one; the ledger write reports it."""
+    if turn_id is None:
+        return None
+    try:
+        return str(UUID(str(turn_id)))
+    except ValueError:
+        return None
+
+
+def _parsed[T](field: str, value: object, parse: Callable[[str], T]) -> T | None:
+    """One id of a ledger row. A bad one is left out, so the row is still written."""
+    if value is None:
+        return None
+    try:
+        return parse(str(value))
+    except ValueError:
+        log.error("ledger_bad_id", field=field)  # never the value
+        return None
 
 
 def _trace_headers(role: Role, ids: dict[str, Any], prompt_version: str | None) -> dict[str, str]:
@@ -139,7 +161,33 @@ class KongTransport:
         self._http = http
         self._ledger = ledger
         # Strong references: a write goes on after its caller, and the loop holds only weak ones.
-        self._writes: set[asyncio.Task[None]] = set()
+        # Each with the turn it writes for.
+        self._writes: dict[asyncio.Task[None], str | None] = {}
+        # turn -> the calls the provider may bill that have no committed row yet, each with its
+        # upper bound, or None when its append failed.
+        self._open: dict[str, dict[object, Decimal | None]] = {}
+        # A frozen database holds these writes, never the whole pool.
+        self._slots = asyncio.Semaphore(settings.db_pool_size)
+
+    async def drain(self, turn_id: UUID | None = None, *, limit_s: float) -> None:
+        """Wait for the pending writes of one turn, or for all. It cancels none of them."""
+        writes = [
+            task for task, key in self._writes.items() if turn_id is None or key == str(turn_id)
+        ]
+        if writes:
+            await asyncio.wait(writes, timeout=limit_s)
+
+    def missing_usd(self, turn_id: UUID) -> Decimal | None:
+        """What may have been billed with no ledger row. None: an append failed, amount unknown."""
+        total = Decimal(0)
+        for bound in self._open.get(str(turn_id), {}).values():
+            if bound is None:
+                return None
+            total += bound
+        return total
+
+    def forget(self, turn_id: UUID) -> None:
+        self._open.pop(str(turn_id), None)
 
     @contextlib.asynccontextmanager
     async def stream(
@@ -157,7 +205,8 @@ class KongTransport:
         # Read now: an abandoned stream is closed later, in another task.
         ids = _ids(request_id, tenant_id, turn_id, month)
         headers = _trace_headers(role, ids, prompt_version)
-        response = await self._send(role, body, headers, stream=True)
+        turn = _turn_key(ids["turn_id"])
+        response = await self._send(role, body, headers, turn, stream=True)
         tap = _UsageTap()
         if response.is_success:
             tap.attach(response)
@@ -188,7 +237,8 @@ class KongTransport:
         """One call, no retry. Raises `httpx.HTTPStatusError` on a non-2xx reply."""
         ids = _ids(request_id, tenant_id, turn_id, month)
         headers = _trace_headers(role, ids, prompt_version)
-        response = await self._send(role, body, headers, stream=False, timeout_s=timeout_s)
+        turn = _turn_key(ids["turn_id"])
+        response = await self._send(role, body, headers, turn, stream=False, timeout_s=timeout_s)
         response.raise_for_status()
         usage = None
         try:
@@ -210,8 +260,8 @@ class KongTransport:
     ) -> asyncio.Task[None]:
         """Start the ledger write in its own task, which a cancel of the caller does not reach."""
         write = asyncio.create_task(self._append(request, role, body, usage, ids))
-        self._writes.add(write)
-        write.add_done_callback(self._writes.discard)
+        self._writes[write] = _turn_key(ids["turn_id"])
+        write.add_done_callback(lambda done: self._writes.pop(done, None))
         return write
 
     async def _append(
@@ -229,13 +279,7 @@ class KongTransport:
             counts = _counts(usage, role)
             estimated = counts is None
             if counts is None:
-                # shortcut: bytes / 3 is the ticket's assumption, not a true bound (a token can be
-                # one byte); check against real usage in E9-T1.
-                tokens_in = (len(request.content) + 2) // 3
-                default_out = (
-                    0 if role == "embeddings" else self._settings.answer_max_completion_tokens
-                )
-                tokens_out = int(body.get("max_completion_tokens") or default_out)
+                tokens_in, tokens_out = self._bound_tokens(request, role, body)
                 counts = (tokens_in, 0, tokens_in, tokens_out)  # all input as cache writes
                 log.warning(
                     "ledger_usage_missing",
@@ -245,8 +289,10 @@ class KongTransport:
                     tokens_out=tokens_out,
                 )
             tokens_in, cached, written, tokens_out = counts
-            tenant_id, turn_id, month = ids["tenant_id"], ids["turn_id"], ids["month"]
-            async with asyncio.timeout(LEDGER_WRITE_LIMIT_S):
+            tenant_id = _parsed("tenant_id", ids["tenant_id"], UUID)
+            turn_id = _parsed("turn_id", ids["turn_id"], UUID)
+            month = _parsed("month", ids["month"], date.fromisoformat)
+            async with asyncio.timeout(LEDGER_WRITE_LIMIT_S), self._slots:
                 await self._ledger.append(
                     provider="openai",
                     model=model,
@@ -254,11 +300,12 @@ class KongTransport:
                     tokens_out=tokens_out,
                     cost_usd=cost_usd("openai", model, tokens_in, cached, written, tokens_out),
                     request_id=ids["request_id"],
-                    tenant_id=None if tenant_id is None else UUID(str(tenant_id)),
-                    turn_id=None if turn_id is None else UUID(str(turn_id)),
-                    month=None if month is None else date.fromisoformat(str(month)),
+                    tenant_id=tenant_id,
+                    turn_id=turn_id,
+                    month=month,
                     estimated=estimated,
                 )
+            self._close_call(request)
         except Exception as exc:
             # The class name only: the text of an error can hold what was bound to it.
             log.error(
@@ -269,12 +316,32 @@ class KongTransport:
                 tokens_out=tokens_out,
                 error=type(exc).__name__,
             )
+            self._fail_call(request)
+
+    def _close_call(self, request: httpx.Request) -> None:
+        """The call owes nothing more: its row is committed, or nothing was billed."""
+        turn, call = request.extensions.get("fa_call", (None, None))
+        if turn in self._open:
+            self._open[turn].pop(call, None)
+
+    def _fail_call(self, request: httpx.Request) -> None:
+        turn, call = request.extensions.get("fa_call", (None, None))
+        if call in self._open.get(turn, {}):  # not after `forget`
+            self._open[turn][call] = None
+
+    def _bound_tokens(
+        self, request: httpx.Request, role: Role, body: dict[str, Any]
+    ) -> tuple[int, int]:
+        """The most one call can be billed for: a token is at least one byte; E9-T1 checks."""
+        default_out = 0 if role == "embeddings" else self._settings.answer_max_completion_tokens
+        return len(request.content), int(body.get("max_completion_tokens") or default_out)
 
     async def _send(
         self,
         role: Role,
         body: dict[str, Any],
         headers: dict[str, str],
+        turn: str | None,
         *,
         stream: bool,
         timeout_s: float | None = None,
@@ -292,4 +359,28 @@ class KongTransport:
         # Answered here, not by Kong: its early 413 can be lost as a ReadError and then retried.
         if len(request.content) > KONG_MAX_BODY_BYTES:
             return httpx.Response(413, request=request)
-        return await self._http.send(request, stream=stream)
+        if turn is not None:
+            n, out = self._bound_tokens(request, role, body)
+            call = object()
+            bound = cost_usd("openai", str(body.get("model")), n, 0, n, out)
+            # Filed before the send, with no await between: a cancel at any point leaves it.
+            self._open.setdefault(turn, {})[call] = bound
+            request.extensions["fa_call"] = (turn, call)
+        try:
+            response = await self._http.send(request, stream=stream)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            self._close_call(request)  # never reached the server
+            raise
+        if _unbilled(response):
+            self._close_call(request)
+        return response
+
+
+def _unbilled(response: httpx.Response) -> bool:
+    """A reply that proves the provider billed nothing. Every other outcome may be billed."""
+    status = response.status_code
+    if status < 500:
+        return not response.is_success
+    if "x-kong-response-latency" in response.headers:  # Kong answered without proxying
+        return True
+    return status in (502, 503, 504) and response.headers.get("server", "").startswith("awselb/")
