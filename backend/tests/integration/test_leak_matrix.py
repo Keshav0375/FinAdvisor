@@ -135,8 +135,11 @@ async def test_each_role_can_do_its_own_work(world: World) -> None:
         "VALUES ($1, 'p', 'm', 1, 1, 0.5, '2026-12-01')"
     )
     async with session(world.database, "fa_app") as db, principal(db, a["tenant"], a["user"]):
-        for table in (*SUBJECT_TABLES, "outbox"):
-            await db.execute(*insert_sql(table, row_for(table, a)))
+        rows = {table: row_for(table, a) for table in (*SUBJECT_TABLES, "outbox")}
+        # One feedback row per user and message (0009): the new row points at the new message.
+        rows["feedback"]["message_id"] = rows["messages"]["id"]
+        for table, row in rows.items():
+            await db.execute(*insert_sql(table, row))
         await db.execute(ledger, uuid.uuid4())
         assert await db.fetchval("SELECT sum(cost_usd) FROM llm_ledger") > 0
         await db.execute(

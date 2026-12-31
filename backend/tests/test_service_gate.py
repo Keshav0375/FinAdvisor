@@ -30,7 +30,7 @@ SUBPROCESS_TIMEOUT_S = 120
 
 # Every kept test that used `requires_db` before E0-T12, per file (E0-T16 removed the v2 ones).
 FORMER_REQUIRES_DB = {
-    "test_migrations.py": 7,  # added later: a failing revision, the answer_cache roundtrip
+    "test_migrations.py": 8,  # added later: failing revision, answer_cache and 0009 roundtrips
     "test_probes_integration.py": 2,
 }
 # Integration tests added since, per file: the Kafka reachability test (E0-T12), the Postgres
@@ -57,7 +57,9 @@ ADDED_INTEGRATION = {
     # Rerank against a stub Kong (E2-T9).
     "integration/test_rerank_stub_kong.py": 1,
     # The chat route and turn over Postgres and Valkey (E2-T11).
-    "integration/test_chat.py": 19,
+    "integration/test_chat.py": 20,
+    # Conversation and feedback routes (E2-T17).
+    "integration/test_conversations.py": 8,
     # Request limits per user and tenant (E2-T14).
     "integration/test_rate_limit.py": 4,
 }

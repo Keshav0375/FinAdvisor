@@ -357,6 +357,15 @@ async def check_saved(
     assert saved["status"] == status
     assert saved["content"] == " ".join(texts(events))
     assert json.loads(saved["citations"]) == of(events, "citation")
+    steps = []
+    for data in of(events, "status"):
+        if data["state"] != "start":
+            if "facts" in data:  # a copy: callers use `events` again
+                facts = {k: v for k, v in data["facts"].items() if k != "sources"}
+                data = {**data, "facts": facts}
+            steps.append(data)
+    assert json.loads(saved["steps"]) == steps
+    assert rows["user"]["steps"] is None
     state = "done" if status in ("complete", "refused") else "failed"
     assert (await seq0(conn, meta["turn_id"]))["data"]["status"] == state
     return saved
@@ -730,10 +739,14 @@ async def test_foreign_conversation_404(
     await _insert(conn, "conversations", theirs)
     in_b = _row("conversations", world.b)
     await _insert(conn, "conversations", in_b)
+    deleted = _row("conversations", world.a)
+    await _insert(conn, "conversations", deleted)
+    await conn.execute("UPDATE conversations SET deleted_at = now() WHERE id = $1", deleted["id"])
     rows = await counts(conn)
     model = Model()
     async with running(world, monkeypatch, seed, model) as run:
-        for key, conversation in enumerate((uuid.uuid4(), theirs["id"], in_b["id"])):
+        refused = (uuid.uuid4(), theirs["id"], in_b["id"], deleted["id"])
+        for key, conversation in enumerate(refused):
             response = await run.post(f"k{key}", conversation_id=str(conversation))
             assert error_of(response, 404)["code"] == "NOT_FOUND"
     assert model.requests == [] and run.calls == []
@@ -751,7 +764,21 @@ async def test_meta_conversation_id(
         first = frames(await run.post("one"))
         conversation = one(first, "meta")["conversation_id"]
         rows = await counts(conn)
+
+        async def stamps() -> tuple[Any, Any]:
+            row = await conn.fetchrow(
+                "SELECT created_at, updated_at FROM conversations WHERE id = $1",
+                uuid.UUID(conversation),
+            )
+            return row["created_at"], row["updated_at"]
+
+        created, after_one = await stamps()
+        assert after_one > created
         second = frames(await run.post("two", "And then?", conversation_id=conversation))
+        _, after_two = await stamps()
+        assert after_two > after_one
+        await run.post("two", "And then?", conversation_id=conversation)  # a replay
+        assert await stamps() == (created, after_two)
 
     assert one(second, "meta")["conversation_id"] == conversation
     await check_saved(conn, second)
@@ -850,6 +877,45 @@ async def start_post(run: Running, gateway: FakeGateway, key: str) -> asyncio.Ta
     async with asyncio.timeout(10):
         await gateway.paused.wait()
     return post
+
+
+async def test_delete_during_turn(
+    world: World,
+    conn: asyncpg.Connection,
+    seed: Seed,
+    valkey: Valkey,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The turn ends and is saved; nothing of it can be read or continued afterwards."""
+    gateway = FakeGateway(answer_events(), pause_at=2)
+    async with running(world, monkeypatch, seed, gateway) as run:
+        post = await start_post(run, gateway, "del")
+        try:
+            turn_id, conversation = await conn.fetchrow(
+                "SELECT turn_id::text, data ->> 'conversation_id' FROM turn_events "
+                "WHERE tenant_id = $1 AND data ->> 'conversation_id' IS NOT NULL",
+                world.a["tenant"],
+            )
+            deleted = await run.client.delete(f"/v1/conversations/{conversation}")
+            assert deleted.status_code == 204, deleted.text
+            async with asyncio.timeout(10):
+                assert error_of(await run.resume(turn_id), 404)["code"] == "NOT_FOUND"
+        finally:
+            gateway.resume.set()
+        events = frames(await post)
+        await run.finish()
+        assert events[-1].data == {"finish_reason": "stop"}
+        await check_saved(conn, events)
+        stamp = "SELECT deleted_at FROM conversations WHERE id = $1"
+        assert await conn.fetchval(stamp, uuid.UUID(conversation)) is not None
+
+        for response in (
+            await run.resume(turn_id),
+            await run.post("del", "Question del?"),
+            await run.post("new", conversation_id=conversation),
+        ):
+            assert error_of(response, 404)["code"] == "NOT_FOUND"
+    assert len(gateway.requests) == 1
 
 
 async def test_shutdown_waits_for_turns(

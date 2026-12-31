@@ -39,11 +39,11 @@ compose() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
 sed -e "s/^DB_USER=.*/DB_USER=${CHECK_DB_USER}/" \
     -e 's/^DB_PASSWORD=.*/DB_PASSWORD=check-unused-db-pass/' \
     -e 's/=REPLACE_ME/=check-unused-value/' \
-    -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=35432/' \
-    -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=39092/' \
-    -e 's/^API_HOST_PORT=.*/API_HOST_PORT=38000/' \
-    -e 's/^VALKEY_HOST_PORT=.*/VALKEY_HOST_PORT=36379/' \
-    -e 's/^KONG_LLM_HOST_PORT=.*/KONG_LLM_HOST_PORT=38100/' \
+    -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=13432/' \
+    -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=13092/' \
+    -e 's/^API_HOST_PORT=.*/API_HOST_PORT=13000/' \
+    -e 's/^VALKEY_HOST_PORT=.*/VALKEY_HOST_PORT=13379/' \
+    -e 's/^KONG_LLM_HOST_PORT=.*/KONG_LLM_HOST_PORT=13100/' \
     .env.example > "$ENV_FILE"
 
 # AC3: DB_PASSWORD unset fails with the message, no secret default.
@@ -149,21 +149,21 @@ echo "ok: stray listeners untouched"
 
 check_db_name="$(sed -n -e 's/^DB_NAME=//p' "$ENV_FILE" | tail -n 1)"
 version="$(compose exec -T postgres psql -U "$CHECK_DB_USER" -d "$check_db_name" -tAc "select version_num from alembic_version")"
-[ "$version" = "0008" ] || fail "alembic_version is '$version'"
-curl -fsS "http://127.0.0.1:38000/healthz" >/dev/null || fail "/healthz"
-curl -fsS "http://127.0.0.1:38000/readyz" >/dev/null || fail "/readyz"
-echo "ok: alembic 0008, /healthz and /readyz 200"
+[ "$version" = "0009" ] || fail "alembic_version is '$version'"
+curl -fsS "http://127.0.0.1:13000/healthz" >/dev/null || fail "/healthz"
+curl -fsS "http://127.0.0.1:13000/readyz" >/dev/null || fail "/readyz"
+echo "ok: alembic 0009, /healthz and /readyz 200"
 
 # A second project on other ports runs side by side.
-sed -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=45432/' \
-    -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=49092/' \
-    -e 's/^API_HOST_PORT=.*/API_HOST_PORT=48000/' \
-    -e 's/^VALKEY_HOST_PORT=.*/VALKEY_HOST_PORT=46379/' \
-    -e 's/^KONG_LLM_HOST_PORT=.*/KONG_LLM_HOST_PORT=48100/' \
+sed -e 's/^POSTGRES_HOST_PORT=.*/POSTGRES_HOST_PORT=14432/' \
+    -e 's/^KAFKA_HOST_PORT=.*/KAFKA_HOST_PORT=14092/' \
+    -e 's/^API_HOST_PORT=.*/API_HOST_PORT=14000/' \
+    -e 's/^VALKEY_HOST_PORT=.*/VALKEY_HOST_PORT=14379/' \
+    -e 's/^KONG_LLM_HOST_PORT=.*/KONG_LLM_HOST_PORT=14100/' \
     "$ENV_FILE" > "$WORK/other.env"
 docker compose -p "${PROJECT}-other" --env-file "$WORK/other.env" up -d --wait \
   --wait-timeout "$WAIT_TIMEOUT_S" || fail "second project failed to start"
-curl -fsS "http://127.0.0.1:48000/healthz" >/dev/null || fail "second project /healthz"
+curl -fsS "http://127.0.0.1:14000/healthz" >/dev/null || fail "second project /healthz"
 docker compose -p "${PROJECT}-other" --env-file "$WORK/other.env" down -v >/dev/null
 echo "ok: second project ran side by side"
 
