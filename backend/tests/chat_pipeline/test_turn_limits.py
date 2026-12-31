@@ -21,6 +21,7 @@ from tests.chat_pipeline.support import (
     FakeRetriever,
     Stuck,
     build_deps,
+    cited,
     collect,
     finish,
     hanging_gateway,
@@ -161,6 +162,34 @@ async def test_stage_that_never_unwinds(
     if where != "gateway":
         assert [name for name in calls if name in ("rerank", "gateway")] == paid
     assert calls.count("settle") == 1
+
+
+class _SlowClose(FakeGateway):
+    """A close that awaits, as the close of an HTTP response does."""
+
+    async def stream(self, request: GatewayRequest) -> AsyncGenerator[GatewayEvent, None]:
+        try:
+            async for event in super().stream(request):
+                yield event
+        finally:
+            await asyncio.sleep(0.5)
+            self.calls.append("closed_late")
+
+
+async def test_slow_stream_close_is_before_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClock(monkeypatch)
+    calls: list[str] = []
+    events = cited(0, "Alpha.")
+    gateway = _SlowClose(events, calls=calls, pause_at=len(events))
+    deps = build_deps(calls=calls, gateway=gateway)
+    consumer = asyncio.create_task(collect(await start(deps)))
+
+    await gateway.paused.wait()
+    await clock.advance(63)
+    await spin()
+
+    assert consumer.done()
+    assert calls.index("closed_late") < calls.index("settle")
 
 
 def test_shutdown_bound_fits_the_grace_period() -> None:
