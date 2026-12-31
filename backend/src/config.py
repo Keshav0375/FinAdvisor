@@ -200,6 +200,9 @@ class Settings(BaseSettings):
     sse_ping_s: float = _env("SSE_PING_S", default=15, gt=0)
     # Seconds one chat turn may take (arch 12.2).
     turn_deadline_s: float = _env("TURN_DEADLINE_S", default=60, gt=0)
+    # POST /v1/chat requests one user and one tenant may send per minute (arch 06 6.1).
+    rate_limit_user_per_min: int = _env("RATE_LIMIT_USER_PER_MIN", default=6, gt=0)
+    rate_limit_tenant_per_min: int = _env("RATE_LIMIT_TENANT_PER_MIN", default=120, gt=0)
     # Valkey (arch 04 4.13). In prod the URL holds a user and password.
     valkey_url: SecretStr = _env("VALKEY_URL", default=SecretStr("redis://localhost:6379/0"))
 

@@ -14,6 +14,7 @@ from fastapi.sse import EventSourceResponse
 from starlette.exceptions import HTTPException
 
 from src.api.envelope import error_response
+from src.api.rate_limit import limit_chat
 from src.auth.principal import Principal, get_principal
 from src.chat_pipeline.pipeline import ChatDeps, ChatRequest, answer, resume
 from src.chat_pipeline.sse import SseEvent, sse_frames
@@ -39,7 +40,7 @@ class ChatRoute(APIRoute):
             except (AuthenticationError, AuthUnavailableError, WrongCellError):
                 raise
             except ApiError as exc:
-                return error_response(exc.status, exc.code, exc.message, exc.retryable)
+                return error_response(exc.status, exc.code, exc.message, exc.retryable, exc.headers)
             except (RequestValidationError, HTTPException):
                 return error_response(422, "INVALID_REQUEST", "The request is not valid.", False)
             except Exception as exc:
@@ -62,7 +63,7 @@ def _stream(deps: ChatDeps, events: AsyncIterator[SseEvent]) -> EventSourceRespo
 
 
 # No `response_class` on these: FastAPI would add its own fixed ping, and refuses a coroutine.
-@router.post("/chat", operation_id="chat")
+@router.post("/chat", operation_id="chat", dependencies=[Depends(limit_chat)])
 async def chat(
     body: ChatRequest,
     request: Request,

@@ -10,6 +10,7 @@ in E1 and later epics.
 | `backend/src/entrypoint.py` | `api` and `jobs migrate` entrypoints used by the image and compose (E0-T5). |
 | `backend/src/errors.py` | `FinAdvisorError` base and `AuthorizationError`, mapped to HTTP in `main.py`; `ApiError`, the refusal of a request before its stream starts. |
 | `backend/src/api/chat.py`, `api/envelope.py` | `POST /v1/chat` and `GET /v1/chat/{turn_id}/events`, the server-sent answer stream and its resume, and the error envelope both use (E2-T11). |
+| `backend/src/api/rate_limit.py` | Request limits per user and tenant on `POST /v1/chat`, counted in Valkey (E2-T14). |
 | `backend/src/chat_pipeline/` | The answer workflow of a turn, its SSE events and framing, the turn's SQL and the Valkey resume stream (E2-T11). |
 | `backend/src/textmatch.py` | Finds a model's quote in a passage after normalization (E2-T11). |
 | `backend/src/db/` | Async engine builder and the migration guard (E0-T5). |

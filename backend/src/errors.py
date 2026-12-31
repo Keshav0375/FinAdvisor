@@ -26,9 +26,17 @@ class DirectoryInvalid(FinAdvisorError):  # noqa: N818 (the name the ticket give
 class ApiError(FinAdvisorError):
     """A refusal before the stream starts: a stable code and a fixed message (arch 06 6.1)."""
 
-    def __init__(self, status: int, code: str, message: str, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        retryable: bool = False,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(code)
         self.status = status
         self.code = code
         self.message = message
         self.retryable = retryable
+        self.headers = headers
