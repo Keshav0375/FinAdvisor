@@ -65,7 +65,16 @@ CASES: dict[str, tuple[str, list[Event], int, Row | None]] = {
     ),
     "openai_answer_truncated": ("answer", [*A, SMALL, done("length")], 1, SMALL_ROW),
     "openai_answer_429_then_200": ("answer", CITED, 2, CITED_ROW),
-    "openai_answer_500_twice": ("answer", [error("UNAVAILABLE")], 2, None),
+    "openai_answer_500_twice": (
+        "answer",
+        [
+            {"type": "degraded", "reason": "answer_model_unavailable"},
+            {"type": "degraded", "reason": "retrieval_only"},
+            done("retrieval_only"),
+        ],
+        4,
+        None,
+    ),
     # Its upper-bound numbers are checked in test_transport_ledger.py.
     "openai_answer_interrupted": ("answer", [*A, error("UPSTREAM_INTERRUPTED")], 1, None),
     "openai_degrade_cited": (

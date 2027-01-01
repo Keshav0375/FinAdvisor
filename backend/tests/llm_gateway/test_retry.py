@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -45,6 +46,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 OK = [*A, *B, USAGE_EVENT, done("stop")]
 UNAVAILABLE = [error("UNAVAILABLE")]
 INTERRUPTED = [*A, error("UPSTREAM_INTERRUPTED")]
+# Terra gave no token, so luna answers (E2-T12).
+TO_LUNA = [{"type": "degraded", "reason": "answer_model_unavailable"}, *OK]
 
 Reply = Callable[[], httpx.Response]
 
@@ -103,13 +106,13 @@ def full_answer_close_fails() -> httpx.Response:
 CASES: dict[str, tuple[str, list[Reply], int, list[Event], float]] = {
     "500_then_200": ("answer", [status(500), ok], 2, OK, 0.299),
     "503_then_200": ("degrade", [status(503), ok], 2, OK, 0.299),
-    "500_500": ("answer", [status(500), status(500)], 2, UNAVAILABLE, 0.299),
+    "500_500": ("answer", [status(500), status(500)], 3, TO_LUNA, 0.299),
     "429_after_1": ("answer", [status(429, **{"retry-after": "1"}), ok], 2, OK, 0.999),
     "429_after_1.5": ("answer", [status(429, **{"retry-after": "1.5"}), ok], 2, OK, 1.499),
-    "429_negative": ("answer", [status(429, **{"retry-after": "-1"})], 1, UNAVAILABLE, 0),
-    "429_after_5": ("answer", [status(429, **{"retry-after": "5"})], 1, UNAVAILABLE, 0),
-    "429_no_header": ("answer", [status(429)], 1, UNAVAILABLE, 0),
-    "429_not_a_number": ("answer", [status(429, **{"retry-after": "soon"})], 1, UNAVAILABLE, 0),
+    "429_negative": ("answer", [status(429, **{"retry-after": "-1"})], 2, TO_LUNA, 0),
+    "429_after_5": ("answer", [status(429, **{"retry-after": "5"})], 2, TO_LUNA, 0),
+    "429_no_header": ("answer", [status(429)], 2, TO_LUNA, 0),
+    "429_not_a_number": ("answer", [status(429, **{"retry-after": "soon"})], 2, TO_LUNA, 0),
     "400": ("answer", [status(400)], 1, UNAVAILABLE, 0),
     "400_close_fails": ("answer", [bad_request_close_fails], 1, UNAVAILABLE, 0),
     "404": ("answer", [status(404)], 1, UNAVAILABLE, 0),
@@ -119,8 +122,8 @@ CASES: dict[str, tuple[str, list[Reply], int, list[Event], float]] = {
     "offline_500": ("offline", [status(500)], 1, UNAVAILABLE, 0),
     "aux_read_error": ("aux", [read_error], 1, UNAVAILABLE, 0),
     "read_error_then_200": ("answer", [read_error, ok], 2, OK, 0.299),
-    "read_error_twice": ("answer", [read_error, read_error], 2, UNAVAILABLE, 0),
-    "500_then_read_error": ("answer", [status(500), read_error], 2, UNAVAILABLE, 0),
+    "read_error_twice": ("answer", [read_error, read_error], 3, TO_LUNA, 0),
+    "500_then_read_error": ("answer", [status(500), read_error], 3, TO_LUNA, 0),
     "drop_before_first_token": ("answer", [drop_before_first_token, ok], 2, OK, 0.299),
     "drop_after_delta": ("answer", [drop_after_delta], 1, INTERRUPTED, 0),
     "no_finish_reason": ("answer", [no_finish_reason], 1, INTERRUPTED, 0),
@@ -221,6 +224,11 @@ async def test_client_has_no_transport_retries() -> None:
     assert KONG_MAX_BODY_BYTES == 1_048_576
     dockerfile = (REPO_ROOT / "kong" / "Dockerfile").read_text(encoding="utf-8")
     assert "KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE=1m" in dockerfile
+
+
+async def test_client_has_no_connection_limit() -> None:
+    async with build_http_client() as http:
+        assert http._transport._pool._max_connections == sys.maxsize  # type: ignore[attr-defined]
 
 
 # ---- real servers --------------------------------------------------------------------------

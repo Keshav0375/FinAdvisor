@@ -49,7 +49,7 @@ from src.chat_pipeline.store import (
 )
 from src.chat_pipeline.turn_stream import read_turn, stream_key, write_stream
 from src.config import Settings
-from src.errors import ApiError, FinAdvisorError
+from src.errors import ApiError, Busy, FinAdvisorError
 from src.ids import new_id, to_uuid
 from src.llm_gateway.budget import RESERVE_MIN_USD, Budget, turn_amount_usd
 from src.llm_gateway.gateway import PROMPT_VERSION, LLMGateway, load_static_policy
@@ -357,7 +357,7 @@ async def _run(turn: _Turn) -> None:
         try:
             await _within_deadline(turn)
         except Exception as exc:
-            code = exc.code if isinstance(exc, _TurnError) else "UNAVAILABLE"
+            code = exc.code if isinstance(exc, (_TurnError, Busy)) else "UNAVAILABLE"
             cause = exc.__cause__ or exc
             log.warning("turn_failed", error_type=type(cause).__name__, code=code)
             turn.fail(code)
@@ -696,6 +696,7 @@ async def _answering(turn: _Turn, history: list[GatewayMessage], sources: list[_
                     turn.cache_key = None
                     # `retrieval_only` shows in the stop reason.
                     if event.reason == "answer_model_unavailable":
+                        turn.model = settings.degrade_model
                         turn.emit("degraded", Degraded(reason=event.reason))
                 case ErrorEvent():
                     raise _TurnError(event.code)

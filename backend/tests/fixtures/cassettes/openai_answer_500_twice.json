@@ -35,6 +35,23 @@
         "body": "{\"error\":{\"message\":\"server error\"}}",
         "body_encoding": "utf-8"
       }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "http://localhost:8000/llm/degrade"
+      },
+      "response": {
+        "status": 500,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"error\":{\"message\":\"server error\"}}",
+        "body_encoding": "utf-8"
+      }
     }
   ]
 }

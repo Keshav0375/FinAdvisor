@@ -189,7 +189,7 @@ class Settings(LedgerStoreSettings):
 
     # Embeddings through Kong /llm/embeddings (ADR-056); api and kong read the same EMBED_MODEL.
     embed_model: str = _env("EMBED_MODEL", default="text-embedding-3-small")
-    embed_dim: int = _env("EMBED_DIM", default=1024, gt=0)
+    embed_dim: int = _env("EMBED_DIM", default=1024, gt=0, le=1024)  # halfvec(1024)
     embed_batch_size: int = _env("EMBED_BATCH_SIZE", default=64, ge=1, le=1000)
     # Calls per request in total (429, 5xx, transport errors); backoff doubles, with jitter.
     embed_max_attempts: int = _env("EMBED_MAX_ATTEMPTS", default=3, ge=1, le=10)
@@ -217,6 +217,12 @@ class Settings(LedgerStoreSettings):
     sse_ping_s: float = _env("SSE_PING_S", default=15, gt=0)
     # Seconds one chat turn may take (arch 12.2).
     turn_deadline_s: float = _env("TURN_DEADLINE_S", default=60, gt=0)
+    # Answer streams one process runs at once, and the wait for a free slot (arch 12.10).
+    llm_max_inflight: int = _env("LLM_MAX_INFLIGHT", default=100, gt=0)
+    llm_queue_wait_ms: int = _env("LLM_QUEUE_WAIT_MS", default=2000, gt=0)
+    # Failures of one model within the window that open its breaker (arch 12.3).
+    breaker_fails: int = _env("BREAKER_FAILS", default=5, gt=0)
+    breaker_window_s: float = _env("BREAKER_WINDOW_S", default=30, gt=0)
     # POST /v1/chat requests one user and one tenant may send per minute (arch 06 6.1).
     rate_limit_user_per_min: int = _env("RATE_LIMIT_USER_PER_MIN", default=6, gt=0)
     rate_limit_tenant_per_min: int = _env("RATE_LIMIT_TENANT_PER_MIN", default=120, gt=0)

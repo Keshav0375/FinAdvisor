@@ -18,6 +18,11 @@ from tests.llm_gateway.support import (
     sse_reply,
 )
 
+PASSAGES_ONLY = [
+    {"type": "degraded", "reason": "retrieval_only"},
+    {"type": "done", "stop_reason": "retrieval_only"},
+]
+
 
 class TopUps(AlwaysAllowBudget):
     def __init__(self, allowed: bool = True, raises: Exception | None = None) -> None:
@@ -48,8 +53,8 @@ async def test_retry_needs_top_up() -> None:
     refused = TopUps(allowed=False)
     sent, events = await _call(refused)
     assert len(sent) == 1
-    assert events == [error("UNAVAILABLE")]
-    assert len(refused.calls) == 1
+    assert events == PASSAGES_ONLY  # the retry and then the fallback were refused (E2-T12)
+    assert len(refused.calls) == 2
 
     allowed = TopUps()
     sent, events = await _call(allowed)
@@ -63,7 +68,8 @@ async def test_retry_needs_top_up() -> None:
     broken = TopUps(raises=RuntimeError("budget store down"))
     sent, events = await _call(broken)
     assert len(sent) == 1
-    assert events == [error("UNAVAILABLE")]
+    assert events == PASSAGES_ONLY
+    assert len(broken.calls) == 2
 
     aux = TopUps()
     sent, events = await _call(aux, "aux")

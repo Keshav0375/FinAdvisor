@@ -379,6 +379,11 @@ def test_bad_auth_settings_are_refused(
         settings()
 
 
+def test_https_jwks_url_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COGNITO_JWKS_URL", "https://jwks.example.com/keys")
+    assert settings().jwks_url == "https://jwks.example.com/keys"
+
+
 # Principal cache
 
 

@@ -194,7 +194,11 @@ async def test_interrupted_stream_upper_bound(
     assert [(w["log_level"], w["request_id"]) for w in warnings] == [("warning", "req-1")]
 
     gateway = gateway_over(settings, lambda _: httpx.Response(500), ledger)
-    assert await collect(gateway, make_request(settings)) == [error("UNAVAILABLE")]
+    assert await collect(gateway, make_request(settings)) == [
+        {"type": "degraded", "reason": "answer_model_unavailable"},
+        {"type": "degraded", "reason": "retrieval_only"},
+        done("retrieval_only"),
+    ]
     await drain(gateway._transport)
     assert len(ledger.rows) == 1
 

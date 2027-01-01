@@ -23,6 +23,12 @@ class DirectoryInvalid(FinAdvisorError):  # noqa: N818 (the name the ticket give
     """The cell directory does not verify or lacks the running cell; startup stops."""
 
 
+class Busy(FinAdvisorError):  # noqa: N818 (the name the ticket gives)
+    """No free answer slot within the queue wait; the client may try again."""
+
+    code = "BUSY"
+
+
 class ApiError(FinAdvisorError):
     """A refusal before the stream starts: a stable code and a fixed message (arch 06 6.1)."""
 

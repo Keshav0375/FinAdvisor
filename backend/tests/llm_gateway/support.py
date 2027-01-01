@@ -268,15 +268,27 @@ async def drain(transport: KongTransport) -> None:
     await asyncio.gather(*transport._writes)
 
 
+class ManualClock:
+    """The injected clock of the breaker and the shed ladder; only the test moves `now`."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
 def gateway_over(
     settings: Settings,
     handler: Callable[[httpx.Request], Any],
     ledger: FakeLedger | None = None,
     budget: Budget | None = None,
+    clock: Callable[[], float] | None = None,
 ) -> LLMGateway:
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     transport = KongTransport(settings, http, ledger or FakeLedger())
-    return LLMGateway(transport, settings, budget or AlwaysAllowBudget())
+    extra: dict[str, Any] = {} if clock is None else {"clock": clock}
+    return LLMGateway(transport, settings, budget or AlwaysAllowBudget(), **extra)
 
 
 async def collect(gateway: LLMGateway, request: GatewayRequest) -> list[Event]:
@@ -312,11 +324,14 @@ async def read_head(reader: asyncio.StreamReader) -> tuple[str, dict[str, str]]:
     return head[0], {name.lower(): value.strip() for name, value in pairs}
 
 
-async def send_stream(writer: asyncio.StreamWriter, chunks: list[bytes]) -> None:
+async def send_stream(
+    writer: asyncio.StreamWriter, chunks: list[bytes], headers: dict[str, str] | None = None
+) -> None:
     """A chunked 200 event stream, one write per item."""
+    extra = "".join(f"{name}: {value}\r\n" for name, value in (headers or {}).items())
     writer.write(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
-        b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        b"Transfer-Encoding: chunked\r\nConnection: close\r\n" + extra.encode() + b"\r\n"
     )
     for item in chunks:
         writer.write(f"{len(item):x}\r\n".encode() + item + b"\r\n")

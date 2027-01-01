@@ -27,6 +27,9 @@ KONG_MAX_BODY_BYTES = 1_048_576
 # Safety limits, not tunables (ASSUMPTION): the caller's wait, and the write's own limit.
 LEDGER_WAIT_S = 0.1
 LEDGER_WRITE_LIMIT_S = 5.0
+# A 429 body is read only for its error code, while the turn holds its slot (ASSUMPTION).
+ERROR_BODY_LIMIT_S = 1.0
+ERROR_BODY_MAX_BYTES = 65_536
 # The same set as kong/plugins/langfuse-tracer accepts. 128 is an ASSUMPTION.
 _HEADER_VALUE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
@@ -35,7 +38,11 @@ log = structlog.get_logger()
 
 def build_http_client() -> httpx.AsyncClient:
     # A proxy taken from the environment would read the key and the prompts.
-    return httpx.AsyncClient(trust_env=False)
+    return httpx.AsyncClient(
+        trust_env=False,
+        # The gateway's answer slot is the guard; 100 streams must not starve the rerank.
+        limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
+    )
 
 
 def _ids(
@@ -172,6 +179,8 @@ class KongTransport:
         self._open: dict[str, dict[object, Decimal | None]] = {}
         # A frozen database holds these writes, never the whole pool.
         self._slots = asyncio.Semaphore(settings.db_pool_size)
+        # Sees each reply that Kong did not make itself; the gateway's shed ladder sets it.
+        self.on_response: Callable[[Role, str, httpx.Response], None] | None = None
 
     async def drain(self, turn_id: UUID | None = None, *, limit_s: float) -> None:
         """Wait for the pending writes of one turn, or for all. It cancels none of them."""
@@ -215,6 +224,9 @@ class KongTransport:
         if response.is_success:
             tap.attach(response)
         try:
+            if response.status_code == 429:
+                await _read_error_body(response)
+            self._observe(role, body, response)
             yield response
         finally:
             write = None
@@ -243,6 +255,7 @@ class KongTransport:
         headers = _trace_headers(role, ids, prompt_version)
         turn = _turn_key(ids["turn_id"])
         response = await self._send(role, body, headers, turn, stream=False, timeout_s=timeout_s)
+        self._observe(role, body, response)
         response.raise_for_status()
         usage = None
         try:
@@ -253,6 +266,10 @@ class KongTransport:
         finally:  # a 2xx was paid for, also when its body cannot be read
             write = self._record(response.request, role, body, usage, ids)
             await asyncio.wait({write}, timeout=LEDGER_WAIT_S)
+
+    def _observe(self, role: Role, body: dict[str, Any], response: httpx.Response) -> None:
+        if self.on_response is not None and not _kong_made(response):
+            self.on_response(role, str(body.get("model")), response)
 
     def _record(
         self,
@@ -380,11 +397,28 @@ class KongTransport:
         return response
 
 
+async def _read_error_body(response: httpx.Response) -> None:
+    """Keep the body for its error code. Cut, slow or too big leaves it unread: code unknown."""
+    body = bytearray()
+    with contextlib.suppress(httpx.RequestError, TimeoutError):
+        async with asyncio.timeout(ERROR_BODY_LIMIT_S):  # in total; httpx limits only each read
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > ERROR_BODY_MAX_BYTES:
+                    return
+        response._content = bytes(body)  # what `aread` sets; it has no size limit
+
+
+def _kong_made(response: httpx.Response) -> bool:
+    """Kong answered without proxying."""
+    return "x-kong-response-latency" in response.headers
+
+
 def _unbilled(response: httpx.Response) -> bool:
     """A reply that proves the provider billed nothing. Every other outcome may be billed."""
     status = response.status_code
     if status < 500:
         return not response.is_success
-    if "x-kong-response-latency" in response.headers:  # Kong answered without proxying
+    if _kong_made(response):
         return True
     return status in (502, 503, 504) and response.headers.get("server", "").startswith("awselb/")
